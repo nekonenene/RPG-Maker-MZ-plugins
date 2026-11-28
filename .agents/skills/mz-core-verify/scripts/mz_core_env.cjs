@@ -49,6 +49,236 @@ function findRoot(start = __dirname) {
   }
 }
 
+// stubDrawing で使う描画の土台の代用品。コンテキスト内で実行する
+// 大きさ、座標、開閉、カーソル位置の計算はコアの Window と同じにし、描画は Bitmap の calls に記録するだけにする
+const DRAWING_PRELUDE = `
+var PIXI = {
+  Container: function() {},
+  Point: function(x, y) {
+    this.x = x || 0;
+    this.y = y || 0;
+  },
+  Rectangle: function(x, y, width, height) {
+    this.x = x || 0;
+    this.y = y || 0;
+    this.width = width || 0;
+    this.height = height || 0;
+  },
+};
+PIXI.Point.prototype.set = function(x, y) {
+  this.x = x || 0;
+  this.y = y === undefined ? this.x : y;
+};
+PIXI.Rectangle.prototype.contains = function(x, y) {
+  return this.width > 0 && this.height > 0 &&
+    x >= this.x && x < this.x + this.width && y >= this.y && y < this.y + this.height;
+};
+
+function __mzVerifyRecorder(target) {
+  const calls = [];
+  return new Proxy(target, {
+    get(object, property) {
+      if (property === 'calls') {
+        return calls;
+      }
+      if (property in object) {
+        return object[property];
+      }
+      if (typeof property === 'symbol' || property === 'then') {
+        return undefined;
+      }
+      return (...args) => {
+        calls.push([property, ...args]);
+      };
+    },
+  });
+}
+
+function Bitmap(width, height) {
+  this.width = Math.max(width || 0, 1);
+  this.height = Math.max(height || 0, 1);
+  this.fontFace = 'sans-serif';
+  this.fontSize = 16;
+  this.fontBold = false;
+  this.fontItalic = false;
+  this.textColor = '#ffffff';
+  this.outlineColor = 'rgba(0, 0, 0, 0.5)';
+  this.outlineWidth = 3;
+  this.paintOpacity = 255;
+  this.smooth = true;
+  this.calls = [];
+  this.context = __mzVerifyRecorder({ globalAlpha: 1 });
+  this.baseTexture = __mzVerifyRecorder({});
+}
+for (const name of ['blt', 'clear', 'clearRect', 'fillRect', 'fillAll', 'gradientFillRect', 'strokeRect', 'drawCircle', 'drawText', 'resize']) {
+  Bitmap.prototype[name] = function(...args) {
+    this.calls.push([name, ...args]);
+  };
+}
+Bitmap.prototype.measureTextWidth = function(text) {
+  // 文字幅は概算。フォントによる違いは確かめられない
+  return String(text).length * this.fontSize;
+};
+Bitmap.prototype.isReady = function() {
+  return true;
+};
+Bitmap.prototype.isError = function() {
+  return false;
+};
+Bitmap.prototype.addLoadListener = function(listener) {
+  listener(this);
+};
+Bitmap.prototype.destroy = function() {};
+
+function Window() {
+  this.initialize(...arguments);
+}
+Window.prototype = Object.create(PIXI.Container.prototype);
+Window.prototype.constructor = Window;
+Window.prototype.initialize = function() {
+  this.x = 0;
+  this.y = 0;
+  this.visible = true;
+  this.children = [];
+  this._innerChildren = [];
+  this._width = 0;
+  this._height = 0;
+  this._cursorRect = new Rectangle();
+  this._openness = 255;
+  this._animationCount = 0;
+  this._padding = 12;
+  this._margin = 4;
+  this._colorTone = [0, 0, 0, 0];
+  this.windowskin = null;
+  this.contents = null;
+  this.contentsBack = null;
+  this.opacity = 255;
+  this.backOpacity = 255;
+  this.contentsOpacity = 255;
+  this.origin = new Point();
+  this.active = true;
+  this.frameVisible = true;
+  this.cursorVisible = true;
+  this.downArrowVisible = false;
+  this.upArrowVisible = false;
+  this.pause = false;
+};
+for (const name of ['width', 'height', 'padding', 'margin']) {
+  Object.defineProperty(Window.prototype, name, {
+    get: function() {
+      return this['_' + name];
+    },
+    set: function(value) {
+      this['_' + name] = value;
+    },
+    configurable: true,
+  });
+}
+Object.defineProperty(Window.prototype, 'openness', {
+  get: function() {
+    return this._openness;
+  },
+  set: function(value) {
+    this._openness = value.clamp(0, 255);
+  },
+  configurable: true,
+});
+Object.defineProperty(Window.prototype, 'innerWidth', {
+  get: function() {
+    return Math.max(0, this._width - this._padding * 2);
+  },
+  configurable: true,
+});
+Object.defineProperty(Window.prototype, 'innerHeight', {
+  get: function() {
+    return Math.max(0, this._height - this._padding * 2);
+  },
+  configurable: true,
+});
+Object.defineProperty(Window.prototype, 'innerRect', {
+  get: function() {
+    return new Rectangle(this._padding, this._padding, this.innerWidth, this.innerHeight);
+  },
+  configurable: true,
+});
+// 親（ウィンドウレイヤー）は画面の左上にあり、拡大縮小しないものとして画面座標をウィンドウ内の座標に直す
+Object.defineProperty(Window.prototype, 'worldTransform', {
+  get: function() {
+    return { applyInverse: (point) => new Point(point.x - this.x, point.y - this.y) };
+  },
+  configurable: true,
+});
+Window.prototype.update = function() {
+  if (this.active) {
+    this._animationCount++;
+  }
+  for (const child of this.children) {
+    if (child.update) {
+      child.update();
+    }
+  }
+};
+Window.prototype.move = function(x, y, width, height) {
+  this.x = x || 0;
+  this.y = y || 0;
+  this._width = width || 0;
+  this._height = height || 0;
+};
+Window.prototype.isOpen = function() {
+  return this._openness >= 255;
+};
+Window.prototype.isClosed = function() {
+  return this._openness <= 0;
+};
+Window.prototype.setCursorRect = function(x, y, width, height) {
+  this._cursorRect.x = Math.floor(x || 0);
+  this._cursorRect.y = Math.floor(y || 0);
+  this._cursorRect.width = Math.floor(width || 0);
+  this._cursorRect.height = Math.floor(height || 0);
+};
+Window.prototype.moveCursorBy = function(x, y) {
+  this._cursorRect.x += x;
+  this._cursorRect.y += y;
+};
+Window.prototype.moveInnerChildrenBy = function(x, y) {
+  for (const child of this._innerChildren) {
+    child.x += x;
+    child.y += y;
+  }
+};
+Window.prototype.setTone = function(r, g, b) {
+  this._colorTone = [r, g, b, 0];
+};
+Window.prototype.addChild = function(child) {
+  this.children.push(child);
+  return child;
+};
+Window.prototype.addChildToBack = Window.prototype.addChild;
+Window.prototype.addInnerChild = function(child) {
+  this._innerChildren.push(child);
+  return child;
+};
+Window.prototype.removeChild = function(child) {
+  this.children = this.children.filter((item) => item !== child);
+  return child;
+};
+Window.prototype.destroy = function() {};
+`;
+
+// stubDrawing で、ウィンドウの初期化が参照するものの既定の代用品。globals で与えたものが優先する
+const DRAWING_DEFAULT_GLOBALS = () => ({
+  $gameSystem: {
+    windowPadding: () => 12,
+    windowOpacity: () => 192,
+    windowTone: () => [0, 0, 0],
+    mainFontFace: () => 'rmmz-mainfont',
+    numberFontFace: () => 'rmmz-numberfont',
+    mainFontSize: () => 26,
+  },
+  ImageManager: stubs.recorder({ loadSystem: () => null, loadFace: () => null, loadCharacter: () => null }),
+  ColorManager: stubs.recorder(),
+});
+
 const sectionCache = new Map();
 
 /**
@@ -152,6 +382,7 @@ function pluginSource(file, options = {}) {
  * @param {string} [options.prelude] コアより先にコンテキスト内で実行するコード。代用のクラスはここで定義する
  * @param {object} [options.database] $dataStates などのデータベース。DataManager.onLoad でメモ欄を meta にする
  * @param {object} [options.pluginParameters] プラグイン名からパラメータへの対応。PluginManager.setParameters で登録する
+ * @param {boolean} [options.stubDrawing] 描画の土台（PIXI、Bitmap、core の Window）を代用し、ウィンドウを new で作れるようにする
  * @param {string} [options.root] リポジトリのルート
  * @returns {object} 実行環境
  */
@@ -170,6 +401,18 @@ function createCoreEnv(options = {}) {
     classNames.add('DataManager');
   }
 
+  if (options.stubDrawing === true) {
+    for (const name of ['Window', 'Bitmap']) {
+      if (classNames.has(name)) {
+        throw new Error(`stubDrawing は ${name} を代用するため、classes に ${name} を入れない`);
+      }
+    }
+
+    // Point と Rectangle は PIXI の代用品を継承元にして実物を使う
+    classNames.add('Point');
+    classNames.add('Rectangle');
+  }
+
   const selected = new Set();
   for (const name of classNames) {
     const section = sections.get(name);
@@ -183,7 +426,12 @@ function createCoreEnv(options = {}) {
   // ブラウザの window と navigator は、入力処理が参照する最小限だけ用意する
   const context = vm.createContext({ console, navigator: {} });
   context.window = context;
-  Object.assign(context, options.globals ?? {});
+  const globals = { ...(options.stubDrawing === true ? DRAWING_DEFAULT_GLOBALS() : {}), ...options.globals };
+  Object.assign(context, globals);
+
+  if (options.stubDrawing === true) {
+    vm.runInContext(DRAWING_PRELUDE, context, { filename: 'stubDrawing' });
+  }
 
   if (options.prelude != null) {
     vm.runInContext(options.prelude, context, { filename: 'prelude' });
@@ -227,7 +475,7 @@ function createCoreEnv(options = {}) {
   }
 
   // DataManager の区画は $gameParty などを null で宣言するため、代用品を置き直す
-  for (const [name, value] of Object.entries(options.globals ?? {})) {
+  for (const [name, value] of Object.entries(globals)) {
     if (context[name] === null) {
       context[name] = value;
     }
@@ -282,6 +530,17 @@ function createCoreEnv(options = {}) {
     },
 
     /**
+     * コンテキスト側で作られた配列やオブジェクトを Node 側に作り直す
+     * assert.deepStrictEqual はプロトタイプも比べるため、そのままでは中身が同じでも一致しない
+     *
+     * @param {*} value JSON にできる値
+     * @returns {*} Node 側の値
+     */
+    fromContext(value) {
+      return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+    },
+
+    /**
      * プラグインを実行する。修正前のコードは rev か環境変数 MZ_VERIFY_REV で指定する
      *
      * @param {string} file リポジトリのルートからの相対パス、または絶対パス
@@ -295,7 +554,7 @@ function createCoreEnv(options = {}) {
 
     /**
      * 初期化処理を通さずにインスタンスを作り、必要なプロパティだけ与える
-     * 描画を代用したウィンドウなど、initialize を呼べないクラスに使う
+     * stubDrawing を使っても initialize を呼べないクラス（スプライトなど）に使う
      *
      * @param {string} className クラス名
      * @param {object} [props] 与えるプロパティ
@@ -599,6 +858,13 @@ const data = {
         actorLoss: '%1の%2が %3 減った！',
         enemyGain: '%1の%2が %3 増えた！',
         enemyLoss: '%1の%2が %3 減った！',
+        alwaysDash: '常時ダッシュ',
+        commandRemember: 'コマンド記憶',
+        touchUI: 'タッチUI',
+        bgmVolume: 'BGM 音量',
+        bgsVolume: 'BGS 音量',
+        meVolume: 'ME 音量',
+        seVolume: 'SE 音量',
         ...overrides.terms?.messages,
       },
     },

@@ -24,13 +24,11 @@ AGENTS.md に従う。`mz_scripts/` は読むだけで変更しない。
 
 ツクールで動作確認できる場合も、ツクールでは再現しにくい細かなタイミングや境界値の確認に併用できる。
 
-## ファイル
+## 共通スクリプト
 
-- `scripts/mz_core_env.cjs`: 共通スクリプト。コアの切り出し、実行環境の作成、データベースとパラメータの登録、フレーム送り、キー・マウス・タッチ操作、代用品とデータの雛形をまとめている
-- `examples/verify_tp_no_regen_state.cjs`: 計算系の例（HTN_TPNoRegenState）
-- `examples/verify_option_arrows.cjs`: 入力系の例（HTN_OptionArrows）
+`scripts/mz_core_env.cjs` に、コアの切り出し、実行環境の作成、データベースとパラメータの登録、描画の土台の代用品、フレーム送り、キー・マウス・タッチ操作、データの雛形をまとめている。
 
-共通スクリプトをスキルの中に置くのは、スキルの手順と一緒に使う道具で、プラグイン（`my_plugins/`）でもリポジトリの利用者向けのファイルでもないため。`.claude/skills/mz-core-verify` は `.agents/skills/mz-core-verify` へのリンクで、どちらのパスから `require` してもよい。共通スクリプトは自分の位置から上へ `mz_scripts/rmmz_core.js` を探すので、検証スクリプトがリポジトリの外にあっても動く。
+スキルの中に置くのは、スキルの手順と一緒に使う道具で、プラグイン（`my_plugins/`）でもリポジトリの利用者向けのファイルでもないため。`.claude/skills/mz-core-verify` は `.agents/skills/mz-core-verify` へのリンクで、どちらのパスから `require` してもよい。共通スクリプトは自分の位置から上へ `mz_scripts/rmmz_core.js` を探すので、検証スクリプトがリポジトリの外にあっても動く。
 
 切り出せるクラス名は次で一覧できる。
 
@@ -40,10 +38,9 @@ node .claude/skills/mz-core-verify/scripts/mz_core_env.cjs list objects
 
 ## 検証スクリプトの置き場所
 
-- 作業ごとの検証スクリプトはリポジトリに入れず、作業用の場所（セッションのスクラッチパッドや `/tmp` 以下）に置く。Git 管理外の `mz_scripts/` に依存し、特定の修正の細部に合わせた内容で、プラグインの変更に合わせて保守する仕組みも無いため
+- 検証スクリプトはリポジトリに入れず、作業用の場所（セッションのスクラッチパッドや `/tmp` 以下）に置く。Git 管理外の `mz_scripts/` に依存し、特定の修正の細部に合わせた内容で、プラグインの変更に合わせて保守する仕組みも無いため。リポジトリに残したい場合はユーザーに聞く
 - 共通スクリプトは絶対パスで `require` する（例 `require('<リポジトリ>/.claude/skills/mz-core-verify/scripts/mz_core_env.cjs')`）
 - 報告には検証スクリプトのパスと実行コマンドを書き、レビュアーや監督が同じ検証を再実行できるようにする
-- リポジトリに残すのは `examples/` の 2 本だけで、書き方の見本として使う。ほかの検証を残したい場合はユーザーに聞く
 
 ## 代用品の決め方
 
@@ -51,16 +48,21 @@ node .claude/skills/mz-core-verify/scripts/mz_core_env.cjs list objects
 
 | 実物を使う | 代用する |
 |---|---|
-| プラグインがエイリアスするクラスと、その継承元のうち処理に関わるもの | PIXI、Bitmap、`Window`（core）など描画の土台 |
+| プラグインがエイリアスするクラスと、その継承元のうち処理に関わるもの | PIXI、`Bitmap`、`Window`（core）など描画の土台（`stubDrawing: true`） |
 | `Input`、`TouchInput` | `Graphics`（座標変換と画面サイズだけ。`stubs.graphics()`） |
 | 計算に使う `Game_*` のクラス、`TextManager`、`PluginManager`、`DataManager` のメモ欄の解釈 | `SoundManager`、`AudioManager`、`ImageManager`、`ColorManager`（`stubs.recorder()` で呼び出しを記録） |
-| データベース（雛形 `data.*` から必要な項目だけ上書き） | `$gameParty` などのうち、検証の対象でない部分 |
+| `Window_Base` 以下のウィンドウのクラス（`initialize` も含む） | `ConfigManager` の保存、`$gameParty` などのうち検証の対象でない部分 |
+| データベース（雛形 `data.*` から必要な項目だけ上書き） | |
 
 **代用しすぎない。** 代用品は本物と違う動きをしうるので、代用した部分の挙動は確かめたことにならない。たとえば `Input` を代用すると、キーのリピート間隔や押下の判定がコアと違っても気づけない。代用した理由を検証スクリプトのコメントに残し、報告にも書く。
 
-代用品はコアに合わせる。メソッドを代用するときはコアの該当メソッドを読み、プラグインと検証に関係する戻り値と副作用をそろえる（例 `Window.prototype.isOpen` は `_openness >= 255`）。
+代用品はコアに合わせる。メソッドを代用するときはコアの該当メソッドを読み、プラグインと検証に関係する戻り値と副作用をそろえる。
 
 ## 書き方の型
+
+`node <検証スクリプト>` で実行すると、`node:test` がケースごとの成否を表示し、失敗があれば終了コードが 0 以外になる。1 ケースごとに `createCoreEnv` で環境を作り直し、前のケースの状態を持ち越さない。
+
+### 計算系（例 ステートで TP の回復を止めるプラグイン）
 
 ```js
 'use strict';
@@ -71,31 +73,114 @@ const { createCoreEnv, stubs, data, codes } = require('<リポジトリ>/.claude
 
 function setup(parameters = {}) {
   const env = createCoreEnv({
-    // 実物: 確かめる処理と、その処理が呼ぶクラス（コアでの定義順に自動で並べて実行する）
-    classes: ['TextManager', 'Game_Item', 'Game_Action', 'Game_ActionResult', 'Game_BattlerBase', 'Game_Battler', 'Game_Enemy'],
-    // 代用: コンテキスト内で定義するクラス（継承元など）。function 宣言か var で書く
-    prelude: 'function Window_Base() {}',
-    // 代用: Node 側で作る値
+    // 実物: 確かめる処理と、その処理が呼ぶクラス（コアでの定義順に並べて実行される）
+    classes: [
+      'TextManager', 'Game_Item', 'Game_Action', 'Game_ActionResult',
+      'Game_BattlerBase', 'Game_Battler', 'Game_Enemy', 'Window_Base', 'Window_BattleLog',
+    ],
+    // 代用: 描画の土台、パーティと一時データ
+    stubDrawing: true,
     globals: { $gameParty: { inBattle: () => true }, $gameTemp: stubs.recorder() },
-    pluginParameters: { HTN_Xxx: { SomeParam: true, ...parameters } },
+    pluginParameters: { HTN_Xxx: { ItemRecover: false, ...parameters } },
     database: {
       $dataSystem: data.system(),
+      // ID 1 は戦闘不能として参照される
       $dataStates: [null, data.state({ id: 1, name: '戦闘不能' }), data.state({ id: 2, note: '<Xxx>' })],
+      $dataItems: [null, data.item({ id: 1, effects: [{ code: codes.EFFECT_GAIN_TP, dataId: 0, value1: 20, value2: 0 }] })],
+      // アイテムかスキルかの判定（DataManager.isSkill）で、使わない側も参照される
+      $dataSkills: [null],
+      $dataEnemies: [null, data.enemy({ id: 1, name: 'スライム' })],
     },
   });
   env.loadPlugin('my_plugins/HTN_Xxx/HTN_Xxx.js');
 
-  return env;
+  const { Game_Enemy, Game_Action, Window_BattleLog, Rectangle } = env.context;
+  const user = new Game_Enemy(1, 0, 0);
+  const target = new Game_Enemy(1, 0, 0);
+  env.context.$gameTroop = { members: () => [user, target] };
+
+  const useItem = (itemId) => {
+    const action = new Game_Action(user);
+    action.setItem(itemId);
+    action.apply(target);
+  };
+  const battleLog = () => {
+    const log = new Window_BattleLog(new Rectangle(0, 0, 816, 360));
+    log.displayTpDamage(target);
+    const texts = log._methods.filter((method) => method.name === 'addText').map((method) => method.params[0]);
+
+    return env.fromContext(texts);
+  };
+
+  return { env, target, useItem, battleLog };
 }
 
-test('確かめる挙動を 1 文で書く', () => {
-  const env = setup();
-  const enemy = new env.context.Game_Enemy(1, 0, 0);
-  // 操作して結果を確かめる
+test('タグ付きステート中は、アイテムの「TP増加」が止まり、無効メッセージが出る', () => {
+  const { target, useItem, battleLog } = setup();
+  target.setTp(10);
+  target.addState(2);
+
+  useItem(1);
+  assert.equal(target.tp, 10);
+  assert.deepEqual(battleLog(), ['スライムのＴＰを回復できない！']);
 });
 ```
 
-`node <検証スクリプト>` で実行すると、`node:test` がケースごとの成否を表示し、失敗があれば終了コードが 0 以外になる。
+### 入力系（例 オプション画面に矢印を足すプラグイン）
+
+`stubDrawing: true` を付けると、ウィンドウをコアの `initialize` ごと `new` で作れる。1 フレームは `env.frame(updater)` で進め、キー・マウス・タッチは `env.keys`・`env.mouse`・`env.touch` でコアのイベント処理に渡す。
+
+```js
+function setup(parameters = {}) {
+  const config = {
+    alwaysDash: false, commandRemember: false, touchUI: true,
+    bgmVolume: 80, bgsVolume: 100, meVolume: 100, seVolume: 20,
+  };
+  const sound = stubs.recorder();
+  const env = createCoreEnv({
+    classes: [
+      'Input', 'TouchInput', 'TextManager',
+      'Window_Base', 'Window_Scrollable', 'Window_Selectable', 'Window_Command', 'Window_Options', 'Scene_Options',
+    ],
+    // Scene_Options はプラグインのエイリアスに要るだけなので、継承元を空のクラスで代用する
+    stubDrawing: true,
+    prelude: 'function Scene_MenuBase() {}',
+    globals: { Graphics: stubs.graphics(), SoundManager: sound, ConfigManager: config },
+    pluginParameters: { HTN_Xxx: parameters },
+    database: { $dataSystem: data.system() },
+  });
+  env.loadPlugin('my_plugins/HTN_Xxx/HTN_Xxx.js');
+
+  const { Window_Options, Rectangle } = env.context;
+  const win = new Window_Options(new Rectangle(100, 40, 480, 332));
+  const update = () => win.update();
+
+  // 行の中の位置（ウィンドウの内側の座標）を画面座標にする
+  const toScreen = (row, xInLine) => {
+    const line = win.itemLineRect(row);
+
+    return [
+      win.x + win.padding + line.x + xInLine - win.origin.x,
+      win.y + win.padding + line.y + line.height / 2 - win.origin.y,
+    ];
+  };
+
+  return { env, config, sound, win, update, toScreen };
+}
+
+test('長押しすると、24 フレーム後から 6 フレームごとに値が上がる', () => {
+  const { env, config, win, update, toScreen } = setup();
+  const bgm = win.findSymbol('bgmVolume');
+  win.select(bgm);
+  config.bgmVolume = 0;
+
+  env.mouse.down(...toScreen(bgm, win.itemLineRect(bgm).width - 20));
+  env.frame(update);
+  assert.equal(config.bgmVolume, 20);
+  env.advance(23, update);
+  assert.equal(config.bgmVolume, 40);
+});
+```
 
 ### 手順
 
@@ -111,18 +196,20 @@ test('確かめる挙動を 1 文で書く', () => {
 ### 確かめ方のこつ
 
 - 内部のプロパティではなく、ユーザーに見える結果（設定値、TP、バトルログに積まれた文言、効果音の呼び出し、再描画した行）を確かめる
-- 1 ケースごとに `createCoreEnv` で環境を作り直し、前のケースの状態を持ち越さない
+- コンテキストの中で作られた配列やオブジェクトを `assert.deepEqual`（strict）で比べるときは、`env.fromContext()` で Node 側の値にしてから比べる。プロトタイプが違うため、中身が同じでも一致しない
+- 逆に、実行中にデータの配列やオブジェクトを差し替えるときは `env.toContext()` を通す。コアの `Array.prototype.contains` などはコンテキスト側の配列にだけある
+- データベースは `database` か `env.setDatabase()` で渡す。実際の読み込みと同じく `DataManager.onLoad` でメモ欄が `meta` になる
 - 乱数が入る処理は、成功率 100% のスキルなど結果が決まるデータを使うか、`env.run('Math.random = () => 0')` で固定する
-- データベースは `database` か `env.setDatabase()` で渡す。実際の読み込みと同じく `DataManager.onLoad` でメモ欄が `meta` になる。実行中にデータの配列やオブジェクトを差し替えるときは `env.toContext()` を通す（コアの `Array.prototype.contains` などはコンテキスト側の配列にだけある）
-- 1 フレームは `env.frame(updater)` で進める。`SceneManager.updateMain` と同じく `Input.update()` と `TouchInput.update()` を先に呼び、続けて渡した処理（ウィンドウの `update` など）を呼ぶ
-- キーは `env.keys.press('ok', updater)`、マウスは `env.mouse.click(x, y, updater)` や `down`・`move`・`up`、タッチは `env.touch.start(x, y)`・`move`・`end`・`tap` で、コアのイベント処理（`Input._onKeyDown`、`TouchInput._onMouseDown` など）に渡す。2 本目の指の `touch.start` はコアではキャンセルになる
-- 初期化処理（`initialize`）で描画を準備するウィンドウは、`env.instance('Window_Options', { ... })` で初期化を通さずに作り、処理に必要なプロパティだけ与える。何を与えるかは `examples/verify_option_arrows.cjs` を参照
-- 継承元が読み込まれていないと、`createCoreEnv` が継承元の名前を挙げてエラーにする。`classes` に足すか、`prelude` で代用品を定義する
+- `env.frame(updater)` は `SceneManager.updateMain` と同じく `Input.update()` と `TouchInput.update()` を先に呼び、続けて渡した処理を呼ぶ
+- キーは `env.keys.press('ok', updater)`、マウスは `env.mouse.click(x, y, updater)` や `down`・`move`・`up`、タッチは `env.touch.start(x, y)`・`move`・`end`・`tap` を使う。2 本目の指の `touch.start` はコアではキャンセルになる
+- スプライトなど `stubDrawing` でも `initialize` を通せないクラスは、`env.instance('クラス名', { ... })` で初期化を通さずに作り、処理に必要なプロパティだけ与える
+- 継承元が読み込まれていないと、`createCoreEnv` が継承元の名前を挙げてエラーにする。`classes` に足すか、`prelude` で代用品を定義する。`prelude` で定義する名前は `function` 宣言か `var` で書く（`class` や `const` はほかのスクリプトから見えない）
 
 ### 共通スクリプトが自動でおこなうこと
 
 - `JsExtensions`（`Number.prototype.clamp`、`String.prototype.format` など）を常に読み込む
 - `pluginParameters` があれば `PluginManager` を、`database` があれば `DataManager` を読み込む。パラメータの値は実際と同じく文字列にして登録する（構造体と配列は JSON 文字列）
+- `stubDrawing: true` なら、PIXI・`Bitmap`・`Window`（core）を代用し、`Point` と `Rectangle` を実物で読み込む。ウィンドウの初期化が参照する `$gameSystem`・`ImageManager`・`ColorManager` も、`globals` や `classes` で与えなければ代用する。代用の `Window` は大きさ、座標、開閉、カーソル位置をコアと同じに計算し、描画は `Bitmap` の `calls` に記録するだけ。ウィンドウレイヤーは画面の左上にあり拡大縮小しないものとし、文字幅は概算
 - `Input` と `TouchInput` を読み込んだら `clear()` で状態を初期化する
 - `DataManager` の区画が `$gameParty` などを `null` にするため、`globals` の値を置き直す
 - コアのファイル名と行番号をエラーの位置に出す
