@@ -334,6 +334,11 @@
       return;
     }
 
+    // 2 本指操作で押下とキャンセルが同じフレームに入ったときは値を変更しない
+    if (TouchInput.isCancelled()) {
+      return;
+    }
+
     const arrow = touchedArrow(window, touchStartPosition);
     if (arrow === null || (window.index() !== arrow.index && window.isCursorMovable() === false)) {
       return;
