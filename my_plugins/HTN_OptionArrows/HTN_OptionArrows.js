@@ -193,19 +193,28 @@
   }
 
   /**
-   * 項目名と、左右の矢印に挟まれた値を描く
+   * 項目名の幅と値の位置を調整し、値の左右に矢印を描く
+   * 値の種類が不明な項目は元の描画に任せる
    *
    * @param {number} index 描画する行のインデックス
    * @returns {void}
    */
+  const _Window_Options_drawItem = Window_Options.prototype.drawItem;
   Window_Options.prototype.drawItem = function(index) {
-    const rect = this.itemLineRect(index);
-    const left = statusLeft(this, rect);
-    const right = rect.x + rect.width;
     const symbol = this.commandSymbol(index);
     const value = this.getConfigValue(symbol);
     const type = optionType(this, symbol, value);
 
+    if (type === null) {
+
+      _Window_Options_drawItem.call(this, index);
+
+      return;
+    }
+
+    const rect = this.itemLineRect(index);
+    const left = statusLeft(this, rect);
+    const right = rect.x + rect.width;
     this.resetTextColor();
     this.changePaintOpacity(this.isCommandEnabled(index));
     this.drawText(this.commandName(index), rect.x, rect.y, left - rect.x, 'left');
@@ -229,6 +238,11 @@
     const localPos = window.worldTransform.applyInverse(touchPos);
     const index = window.hitTest(localPos.x, localPos.y);
     if (index < 0) {
+      return null;
+    }
+
+    const symbol = window.commandSymbol(index);
+    if (optionType(window, symbol, window.getConfigValue(symbol)) === null) {
       return null;
     }
 
@@ -384,8 +398,9 @@
 
     const rect = _Scene_Options_optionsWindowRect.call(this);
 
-    rect.x -= arrowWidth;
-    rect.width += arrowWidth * 2;
+    const width = Math.min(rect.width + arrowWidth * 2, Graphics.boxWidth);
+    rect.x -= (width - rect.width) / 2;
+    rect.width = width;
 
     return rect;
   };
