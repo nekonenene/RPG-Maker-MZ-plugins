@@ -362,3 +362,60 @@ Game_Battler.performDamage()   → 何もしない（基底クラス）
 Game_Actor.performDamage()     → ダメージモーション + SoundManager.playActorDamage()
 Game_Enemy.performDamage()     → ブリンクエフェクト + SoundManager.playEnemyDamage()
 ```
+
+
+## 選択ウィンドウの入力とタッチスクロールの処理順
+
+`Window_Selectable.update()` は、カーソル移動、決定・キャンセルなどのキー処理、タッチによる選択や決定の順に処理する。  
+その後、親クラスの `Window_Scrollable.update()` がタッチスクロールを処理する。
+
+```
+Window_Selectable.update()
+  ├── processCursorMove()
+  ├── processHandling()
+  ├── processTouch()
+  │     └── onTouchSelect(true)  ← 押下で項目を選択する場合
+  └── Window_Scrollable.update()
+        ├── Window_Base.update()
+        ├── processWheelScroll()
+        ├── processTouchScroll()
+        │     └── onTouchScrollStart()  ← スクロールが有効で、ウィンドウの内側を押下した場合
+        ├── updateSmoothScroll()
+        ├── updateScrollAccel()
+        ├── updateArrows()
+        └── updateOrigin()
+```
+
+行を選択した押下は、タッチスクロールの開始判定にも届く。  
+行に独自の操作を追加する場合は、`processTouch()` でその押下を記録し、後から呼ばれる `processTouchScroll()` で参照できる。
+
+
+## メニュー系シーンの生成順と戻るボタンの位置
+
+標準の `Scene_Options` では、`Scene_MenuBase.create()` がウィンドウレイヤーとタッチ UI のボタンを生成してから、`Scene_Options.create()` がオプションウィンドウを生成する。  
+戻るボタン `_cancelButton` が作られるのは、`ConfigManager.touchUI` が有効で `needsCancelButton()` が真の場合。標準の `Scene_Options` は、真を返す `Scene_MenuBase` の実装を継承する。
+
+```
+Scene_Options.create()
+  ├── Scene_MenuBase.create()
+  │     ├── Scene_Base.create()
+  │     ├── createBackground()
+  │     ├── updateActor()
+  │     ├── createWindowLayer()
+  │     └── createButtons()
+  │           └── createCancelButton()  ← タッチ UI が有効で戻るボタンが必要な場合
+  │                 ├── _cancelButton = new Sprite_Button("cancel")
+  │                 ├── x / y を設定
+  │                 └── addWindow(_cancelButton)
+  └── createOptionsWindow()
+        ├── optionsWindowRect()
+        ├── _optionsWindow = new Window_Options(rect)
+        ├── cancel ハンドラーを設定
+        └── addWindow(_optionsWindow)
+```
+
+`Sprite_Button.setupFrames()` は `cancel` のフレームを 48 px のブロック 2 個分の幅で作るため、標準の戻るボタンは幅 96 px、高さ 48 px になる。  
+`createCancelButton()` は `x` を `Graphics.boxWidth - this._cancelButton.width - 4` に、`y` を `this.buttonY()` に設定する。標準のオプション画面ではボタン領域が上端から 52 px あり、ボタンの `y` は 2 px になる。
+
+ボタンもウィンドウも `addWindow()` で同じウィンドウレイヤーに追加される。  
+`optionsWindowRect()` が呼ばれた時点で `_cancelButton` があれば、その `x` / `y` / `width` / `height` と、返すウィンドウの矩形を同じ座標系で比較できる。
