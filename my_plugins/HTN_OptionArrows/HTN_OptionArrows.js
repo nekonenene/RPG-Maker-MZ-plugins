@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the name of the selected option.
+ * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the name area of the selected row.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -32,9 +32,9 @@
  * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
  * options. Other options use their original display and controls.
  *
- * Tap or click the left half of the value area (the left arrow side) to
- * decrease the value by one step, or the right half (the right arrow side)
- * to increase it by one step. This also selects the option if needed.
+ * The value area includes the arrows and the displayed value. Tap or click
+ * its left half to decrease the value by one step, or its right half to
+ * increase it by one step. This also selects the option if needed.
  * Volume stops at 0% or 100%. For ON/OFF options, the left side sets OFF and
  * the right side sets ON. When the value reaches its limit in one direction,
  * the corresponding arrow dims and pressing that side leaves the value
@@ -43,9 +43,11 @@
  * Hold down either side of the value area to repeat the change. If your finger
  * or pointer leaves the side where you started, the changes stop until you
  * press the value area again.
+ * A two-finger cancel restores the value to what it was before you pressed.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press OK or tap or click the name of the selected option.
+ * when you press OK or tap or click the name area of the selected row.
+ * The name area is the part of the row to the left of the value area.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -62,7 +64,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で項目名をタップ・クリックしたときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で項目名の欄をタップ・クリックしたときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -76,9 +78,10 @@
  * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
  * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
- * 値の欄の左半分（◀ 側）をタップ・クリックすると値が 1 段階下がり、
+ * 値の欄には、矢印と値の文字が含まれます。
+ * 左半分（◀ 側）をタップ・クリックすると値が 1 段階下がり、
  * 右半分（▶ 側）で 1 段階上がります。
- * 選択していない項目も、値の欄を 1 回押すと選択と値の変更ができます。
+ * 値の欄を押すと、未選択の項目もその場で選択されます。
  * 音量は下げると 0%、上げると 100% で止まります。
  * ON/OFF の項目は左側で OFF、右側で ON になります。
  * これ以上増減できない方向の矢印は半透明になり、その側を押しても
@@ -87,10 +90,12 @@
  * 値の欄を長押しすると、値を繰り返し増減できます。
  * 指やポインターが押し始めた側の範囲から外れると、押し直すまで
  * 繰り返しが止まります。
+ * 2 本指でキャンセルすると、その押下で変更した値は押す前に戻ります。
  *
  * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
- * 項目名をタップ・クリックしたときの動作を
+ * 項目名の欄をタップ・クリックしたときの動作を
  * 「決定時の動作」（OkAction）で選べます。
+ * 項目名の欄は、値の欄より左の部分です。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
  * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
@@ -106,7 +111,7 @@
     ? configuredOkAction
     : 'stopAtLimit';
   const arrowAreaWidth = 40;
-  const arrowPressByWindow = new WeakMap();
+  const valuePressByWindow = new WeakMap();
   let touchStartPosition;
   let touchPosition;
 
@@ -127,7 +132,7 @@
   };
 
   /**
-   * 標準のドラッグ判定に満たない移動も矢印の長押し判定に使う
+   * 標準のドラッグ判定に満たない移動も値欄の長押し判定に使う
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -258,14 +263,17 @@
   };
 
   /**
-   * 値欄の左端から行の右端までを、値の中央で左右の操作範囲に分ける
+   * 入力位置の行と増減の向きを判定する
+   * 値欄の左端から行の右端までが対象で、値欄の中央から右を増加側とする
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
-   * @returns {?{index: number, direction: number}} 矢印の行と向き
+   * @returns {?{index: number, direction: number}} 行と向き。操作範囲の外や種類不明の行では null
    */
-  function touchedArrow(window, touchPos = new Point(TouchInput.x, TouchInput.y)) {
+  function touchedValueSide(window, touchPos = new Point(TouchInput.x, TouchInput.y)) {
     const localPos = window.worldTransform.applyInverse(touchPos);
+
+    // 行の右端は itemRect を使う hitTest に任せ、項目の右余白も右側の操作範囲に含める
     const index = window.hitTest(localPos.x, localPos.y);
 
     if (index < 0) {
@@ -286,20 +294,19 @@
       return null;
     }
 
-    // hitTest は itemRect で判定するため、右側は描画範囲の外の余白も含む
     return { index, direction: x < statusCenter ? -1 : 1 };
   }
 
   /**
-   * 選択中の項目を矢印の向きに 1 段階変更する
+   * 選択中の項目を押した側に応じて 1 段階変更する
    * 押した行が選択済みであることを前提とする
    *
    * @param {Window_Options} window オプションウィンドウ
-   * @param {{index: number, direction: number}} arrow 行と向き
+   * @param {{index: number, direction: number}} hit 行と向き
    * @returns {void}
    */
-  function changeByArrow(window, arrow) {
-    const { index, direction } = arrow;
+  function changeByValueSide(window, hit) {
+    const { index, direction } = hit;
 
     if (window.isCommandEnabled(index) === false) {
       return;
@@ -321,13 +328,13 @@
   }
 
   /**
-   * 値欄を押した行を選択し、値を変更する
+   * 押す前の値を記録し、値欄を押した行を選択して値を変更する
    *
    * @param {Window_Options} window オプションウィンドウ
    * @returns {void}
    */
-  function beginArrowPress(window) {
-    arrowPressByWindow.delete(window);
+  function beginValuePress(window) {
+    valuePressByWindow.delete(window);
     if (window.isOpenAndActive() === false) {
       return;
     }
@@ -337,36 +344,49 @@
       return;
     }
 
-    const arrow = touchedArrow(window, touchStartPosition);
-    if (arrow === null || (window.index() !== arrow.index && window.isCursorMovable() === false)) {
+    const hit = touchedValueSide(window, touchStartPosition);
+    if (hit === null || (window.index() !== hit.index && window.isCursorMovable() === false)) {
       return;
     }
 
-    arrowPressByWindow.set(window, { ...arrow, canRepeat: true });
-    if (window.index() !== arrow.index) {
-      window.select(arrow.index);
+    const valueBeforePress = window.getConfigValue(window.commandSymbol(hit.index));
+    valuePressByWindow.set(window, { ...hit, valueBeforePress, canRepeat: true });
+    if (window.index() !== hit.index) {
+      window.select(hit.index);
     }
 
-    changeByArrow(window, arrow);
+    changeByValueSide(window, hit);
   }
 
   /**
    * 値欄の押下から解放までタップ・クリックによる決定を抑える
-   * 同じ行の押し始めた側で長押しが続く間は、値を繰り返し変更する
+   * 長押しで押し始めた行の同じ側にいる間は値を繰り返し変更し、一度外れたら次の押下まで止める
    *
    * @returns {void}
    */
   const _Window_Options_processTouch = Window_Options.prototype.processTouch;
   Window_Options.prototype.processTouch = function() {
     if (TouchInput.isTriggered()) {
-      beginArrowPress(this);
+      beginValuePress(this);
     }
 
-    const press = arrowPressByWindow.get(this);
+    const press = valuePressByWindow.get(this);
 
     // 標準処理はクリックを優先するため、クリックを伴わないキャンセルだけを委ねる
     const shouldHandleTouchCancel = TouchInput.isCancelled() && TouchInput.isClicked() === false;
     if (press === undefined || shouldHandleTouchCancel) {
+      if (press !== undefined) {
+        const { index, valueBeforePress } = press;
+        const symbol = this.commandSymbol(index);
+
+        // 2 本目の指が遅れて届いたときは、画面を閉じる前に押し始めからの変更を音を鳴らさず戻す
+        if (this.getConfigValue(symbol) !== valueBeforePress) {
+          this.setConfigValue(symbol, valueBeforePress);
+          this.redrawItem(index);
+        }
+
+        valuePressByWindow.delete(this);
+      }
 
       _Window_Options_processTouch.call(this);
 
@@ -375,7 +395,7 @@
 
     // 押し始めた側の範囲から外れた後も、解放時の決定を防ぐため押下状態を保持する
     if (TouchInput.isPressed() === false) {
-      arrowPressByWindow.delete(this);
+      valuePressByWindow.delete(this);
 
       return;
     }
@@ -384,9 +404,9 @@
       return;
     }
 
-    const arrow = touchedArrow(this, touchPosition);
+    const hit = touchedValueSide(this, touchPosition);
     const isPressRowSelected = this.index() === press.index;
-    const isPointerOnPressedSide = arrow !== null && arrow.index === press.index && arrow.direction === press.direction;
+    const isPointerOnPressedSide = hit !== null && hit.index === press.index && hit.direction === press.direction;
     if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedSide === false) {
       press.canRepeat = false;
 
@@ -395,7 +415,7 @@
 
     // isRepeated() は押下の初回も含むため、処理済みの初回を除く
     if (TouchInput.isTriggered() === false && TouchInput.isRepeated()) {
-      changeByArrow(this, press);
+      changeByValueSide(this, press);
     }
   };
 
@@ -408,7 +428,7 @@
    */
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
-    if (arrowPressByWindow.has(this)) {
+    if (valuePressByWindow.has(this)) {
       // 慣性スクロールで押した行がずれないよう、標準の押下時と同じく加速度を止める
       this.setScrollAccel(0, 0);
 
@@ -419,7 +439,7 @@
   };
 
   /**
-   * 決定キーを押したときや、選択中の行で項目名をタップ・クリックしたときの動作を切り替える
+   * 決定キーを押したときや、選択中の行で項目名の欄をタップ・クリックしたときの動作を切り替える
    *
    * @returns {void}
    */
