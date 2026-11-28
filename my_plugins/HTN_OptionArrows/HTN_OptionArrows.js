@@ -82,9 +82,12 @@
 (() => {
   'use strict';
 
-  const okAction = PluginManager.parameters('HTN_OptionArrows').OkAction ?? 'stopAtLimit';
+  const configuredOkAction = PluginManager.parameters('HTN_OptionArrows').OkAction;
+  const okAction = configuredOkAction === 'loop' || configuredOkAction === 'none'
+    ? configuredOkAction
+    : 'stopAtLimit';
   const arrowWidth = 40;
-  const pressedArrows = new WeakMap();
+  const arrowPressByWindow = new WeakMap();
   let touchStartPosition;
   let touchPosition;
 
@@ -120,14 +123,17 @@
   };
 
   /**
-   * 値と左右の矢印を含む領域の左端を求める
+   * 値と左右の矢印を含む領域の左右端を求める
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Rectangle} rect 項目の文字描画領域
-   * @returns {number} 値欄の左端
+   * @returns {{statusLeft: number, statusRight: number}} 左矢印領域の左端と右矢印領域の右端
    */
-  function statusLeft(window, rect) {
-    return rect.x + rect.width - window.statusWidth() - arrowWidth * 2;
+  function statusAreaBounds(window, rect) {
+    const statusRight = rect.x + rect.width;
+    const statusLeft = statusRight - window.statusWidth() - arrowWidth * 2;
+
+    return { statusLeft, statusRight };
   }
 
   /**
@@ -213,18 +219,22 @@
     }
 
     const rect = this.itemLineRect(index);
-    const left = statusLeft(this, rect);
-    const right = rect.x + rect.width;
+    const { statusLeft, statusRight } = statusAreaBounds(this, rect);
+    const valueLeft = statusLeft + arrowWidth;
+    const valueWidth = statusRight - arrowWidth - valueLeft;
+
     this.resetTextColor();
     this.changePaintOpacity(this.isCommandEnabled(index));
-    this.drawText(this.commandName(index), rect.x, rect.y, left - rect.x, 'left');
-    this.drawText(this.statusText(index), left + arrowWidth, rect.y, right - left - arrowWidth * 2, 'center');
+    this.drawText(this.commandName(index), rect.x, rect.y, statusLeft - rect.x, 'left');
+    this.drawText(this.statusText(index), valueLeft, rect.y, valueWidth, 'center');
 
     const context = this.contents.context;
     const centerY = rect.y + rect.height / 2;
-    drawArrow(context, left + arrowWidth / 2, centerY, -1, isAtLimit(type, value, -1));
-    drawArrow(context, right - arrowWidth / 2, centerY, 1, isAtLimit(type, value, 1));
-    this.contents._baseTexture.update();
+    drawArrow(context, statusLeft + arrowWidth / 2, centerY, -1, isAtLimit(type, value, -1));
+    drawArrow(context, statusRight - arrowWidth / 2, centerY, 1, isAtLimit(type, value, 1));
+
+    // Canvas に直接描いた矢印をテクスチャに反映する
+    this.contents.baseTexture.update();
   };
 
   /**
@@ -237,24 +247,26 @@
   function touchedArrow(window, touchPos = new Point(TouchInput.x, TouchInput.y)) {
     const localPos = window.worldTransform.applyInverse(touchPos);
     const index = window.hitTest(localPos.x, localPos.y);
+
     if (index < 0) {
       return null;
     }
 
     const symbol = window.commandSymbol(index);
+
     if (optionType(window, symbol, window.getConfigValue(symbol)) === null) {
       return null;
     }
 
     const x = window.origin.x + localPos.x - window.padding;
     const rect = window.itemLineRect(index);
-    const left = statusLeft(window, rect);
-    const right = rect.x + rect.width;
-    if (x >= left && x < left + arrowWidth) {
+    const { statusLeft, statusRight } = statusAreaBounds(window, rect);
+
+    if (x >= statusLeft && x < statusLeft + arrowWidth) {
       return { index, direction: -1 };
     }
 
-    if (x >= right - arrowWidth && x < right) {
+    if (x >= statusRight - arrowWidth && x < statusRight) {
       return { index, direction: 1 };
     }
 
@@ -270,13 +282,16 @@
    */
   function changeByArrow(window, arrow) {
     const { index, direction } = arrow;
+
     if (window.isCommandEnabled(index) === false) {
       return;
     }
 
     const symbol = window.commandSymbol(index);
     const value = window.getConfigValue(symbol);
-    if (isAtLimit(optionType(window, symbol, value), value, direction)) {
+    const type = optionType(window, symbol, value);
+
+    if (type === null || isAtLimit(type, value, direction)) {
       return;
     }
 
@@ -294,7 +309,7 @@
    * @returns {void}
    */
   function beginArrowPress(window) {
-    pressedArrows.delete(window);
+    arrowPressByWindow.delete(window);
     if (window.isOpenAndActive() === false) {
       return;
     }
@@ -304,7 +319,7 @@
       return;
     }
 
-    pressedArrows.set(window, { ...arrow, repeating: true });
+    arrowPressByWindow.set(window, { ...arrow, canRepeat: true });
     if (window.index() !== arrow.index) {
       window.select(arrow.index);
     }
@@ -323,29 +338,37 @@
       beginArrowPress(this);
     }
 
-    const press = pressedArrows.get(this);
-    if (press === undefined || (TouchInput.isCancelled() && TouchInput.isClicked() === false)) {
+    const press = arrowPressByWindow.get(this);
+    const shouldHandleTouchCancel = TouchInput.isCancelled() && TouchInput.isClicked() === false;
+    if (press === undefined || shouldHandleTouchCancel) {
 
       _Window_Options_processTouch.call(this);
 
       return;
     }
 
+    // 矢印から外れた後も、解放時の決定を防ぐため押下状態を保持する
     if (TouchInput.isPressed() === false) {
-      pressedArrows.delete(this);
+      arrowPressByWindow.delete(this);
 
       return;
     }
 
-    if (press.repeating === false) {
+    if (press.canRepeat === false) {
       return;
     }
 
     const arrow = touchedArrow(this, touchPosition);
-    if (this.isOpenAndActive() === false || this.index() !== press.index ||
-        arrow?.index !== press.index || arrow.direction !== press.direction) {
-      press.repeating = false;
-    } else if (TouchInput.isTriggered() === false && TouchInput.isRepeated()) {
+    const isPressRowSelected = this.index() === press.index;
+    const isPointerOnPressedArrow = arrow !== null && arrow.index === press.index && arrow.direction === press.direction;
+    if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedArrow === false) {
+      press.canRepeat = false;
+
+      return;
+    }
+
+    // isRepeated() は押下の初回も含むため、処理済みの初回を除く
+    if (TouchInput.isTriggered() === false && TouchInput.isRepeated()) {
       changeByArrow(this, press);
     }
   };
@@ -357,7 +380,7 @@
    */
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
-    if (pressedArrows.has(this)) {
+    if (arrowPressByWindow.has(this)) {
       return;
     }
 
@@ -378,13 +401,16 @@
         return;
       }
 
-      if (type === 'volume') {
-        this.changeVolume(symbol, true, false);
+      if (okAction === 'stopAtLimit' && type === 'volume') {
+        const increase = true;
+        const wrap = false;
+        this.changeVolume(symbol, increase, wrap);
 
         return;
       }
     }
 
+    // ループする場合や独自処理の対象外の項目は元の決定処理に任せる
     _Window_Options_processOk.call(this);
   };
 
