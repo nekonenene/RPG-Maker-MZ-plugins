@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the name area of the selected row.
+ * @desc For volume and ON/OFF options, sets what happens when you press OK or tap or click to the left of the selected row's value area.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -35,15 +35,16 @@
  * The value area includes the arrows and the displayed value. Tap or click
  * its left half to decrease the value by one step, or its right half to
  * increase it by one step. This also selects the option if needed.
- * Volume stops at 0% or 100%. For ON/OFF options, the left side sets OFF and
- * the right side sets ON. When the value reaches its limit in one direction,
- * the corresponding arrow dims and pressing that side leaves the value
- * unchanged.
+ * When you adjust volume in the value area, it stops at 0% or 100%.
+ * For ON/OFF options, the left side sets OFF and the right side sets ON.
+ * When the value reaches its limit in one direction, the corresponding arrow
+ * dims and pressing that side leaves the value unchanged.
  *
  * Hold down either side of the value area to repeat the change. If your finger
  * or pointer leaves the side where you started, the changes stop until you
  * press the value area again.
- * A two-finger cancel restores the value to what it was before you pressed.
+ * Keep the finger that pressed the value area down and tap the screen with a
+ * second finger to cancel. This restores the value from before the first press.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
  * when you press OK or tap or click the name area of the selected row.
@@ -64,7 +65,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で項目名の欄をタップ・クリックしたときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押すか、選択中の行の値の欄より左をタップ・クリックしたときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -82,7 +83,7 @@
  * 左半分（◀ 側）をタップ・クリックすると値が 1 段階下がり、
  * 右半分（▶ 側）で 1 段階上がります。
  * 値の欄を押すと、未選択の項目もその場で選択されます。
- * 音量は下げると 0%、上げると 100% で止まります。
+ * 値の欄で音量を調整すると、0% と 100% で止まります。
  * ON/OFF の項目は左側で OFF、右側で ON になります。
  * これ以上増減できない方向の矢印は半透明になり、その側を押しても
  * 値は変わりません。
@@ -90,7 +91,8 @@
  * 値の欄を長押しすると、値を繰り返し増減できます。
  * 指やポインターが押し始めた側の範囲から外れると、押し直すまで
  * 繰り返しが止まります。
- * 2 本指でキャンセルすると、その押下で変更した値は押す前に戻ります。
+ * 値の欄を押した指を離さずに、もう 1 本の指で画面をタップして
+ * キャンセルすると、値は最初の指で押す前の状態に戻ります。
  *
  * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
  * 項目名の欄をタップ・クリックしたときの動作を
@@ -151,14 +153,14 @@
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Rectangle} rect 項目の文字描画領域
-   * @returns {{statusLeft: number, statusRight: number, statusCenter: number}} 描画範囲の左端、右端、中央
+   * @returns {{statusLeft: number, statusRight: number, statusDrawCenter: number}} 描画範囲の左端、右端、中央
    */
   function statusAreaBounds(window, rect) {
     const statusRight = rect.x + rect.width;
     const statusLeft = statusRight - window.statusWidth() - arrowAreaWidth * 2;
-    const statusCenter = (statusLeft + statusRight) / 2;
+    const statusDrawCenter = (statusLeft + statusRight) / 2;
 
-    return { statusLeft, statusRight, statusCenter };
+    return { statusLeft, statusRight, statusDrawCenter };
   }
 
   /**
@@ -263,12 +265,13 @@
   };
 
   /**
-   * 入力位置の行と増減の向きを判定する
-   * 値欄の左端から行の右端までが対象で、値欄の中央から右を増加側とする
+   * 入力位置の行、増減の向き、設定のシンボルを判定する
+   * 対象は値欄の左端から行の右端まで
+   * 値欄の描画範囲の中央から右を増加側とし、行の右余白も含める
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
-   * @returns {?{index: number, direction: number}} 行と向き。操作範囲の外や種類不明の行では null
+   * @returns {?{index: number, direction: number, symbol: string}} 行、向き、シンボル。操作範囲の外や種類不明の行では null
    */
   function touchedValueSide(window, touchPos = new Point(TouchInput.x, TouchInput.y)) {
     const localPos = window.worldTransform.applyInverse(touchPos);
@@ -288,13 +291,13 @@
 
     const x = window.origin.x + localPos.x - window.padding;
     const rect = window.itemLineRect(index);
-    const { statusLeft, statusCenter } = statusAreaBounds(window, rect);
+    const { statusLeft, statusDrawCenter } = statusAreaBounds(window, rect);
 
     if (x < statusLeft) {
       return null;
     }
 
-    return { index, direction: x < statusCenter ? -1 : 1 };
+    return { index, direction: x < statusDrawCenter ? -1 : 1, symbol };
   }
 
   /**
@@ -302,17 +305,16 @@
    * 押した行が選択済みであることを前提とする
    *
    * @param {Window_Options} window オプションウィンドウ
-   * @param {{index: number, direction: number}} hit 行と向き
+   * @param {{index: number, direction: number, symbol: string}} hit 行、向き、設定のシンボル
    * @returns {void}
    */
   function changeByValueSide(window, hit) {
-    const { index, direction } = hit;
+    const { index, direction, symbol } = hit;
 
-    if (window.isCommandEnabled(index) === false) {
+    if (window.index() !== index || window.currentSymbol() !== symbol || window.isCommandEnabled(index) === false) {
       return;
     }
 
-    const symbol = window.commandSymbol(index);
     const value = window.getConfigValue(symbol);
     const type = optionType(window, symbol, value);
 
@@ -328,7 +330,7 @@
   }
 
   /**
-   * 押す前の値を記録し、値欄を押した行を選択して値を変更する
+   * 設定のシンボルと押す前の値を記録し、値欄を押した行を選択して値を変更する
    *
    * @param {Window_Options} window オプションウィンドウ
    * @returns {void}
@@ -349,7 +351,7 @@
       return;
     }
 
-    const valueBeforePress = window.getConfigValue(window.commandSymbol(hit.index));
+    const valueBeforePress = window.getConfigValue(hit.symbol);
     valuePressByWindow.set(window, { ...hit, valueBeforePress, canRepeat: true });
     if (window.index() !== hit.index) {
       window.select(hit.index);
@@ -359,34 +361,49 @@
   }
 
   /**
+   * 値欄の押下を取り消し、記録した値へカーソル音なしで戻す
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @returns {void}
+   */
+  function cancelValuePress(window) {
+    const press = valuePressByWindow.get(window);
+    if (press === undefined) {
+      return;
+    }
+
+    const { symbol, valueBeforePress } = press;
+    if (window.getConfigValue(symbol) !== valueBeforePress) {
+      window.setConfigValue(symbol, valueBeforePress);
+
+      const index = window.findSymbol(symbol);
+      if (index >= 0) {
+        window.redrawItem(index);
+      }
+    }
+
+    valuePressByWindow.delete(window);
+  }
+
+  /**
    * 値欄の押下から解放までタップ・クリックによる決定を抑える
-   * 長押しで押し始めた行の同じ側にいる間は値を繰り返し変更し、一度外れたら次の押下まで止める
+   * 押し始めた行の同じ側を長押しすると値を繰り返し変更し、一度その範囲から外れたら押し直すまで繰り返さない
+   * 値欄の押下中にキャンセルされたら、押下前の値に戻してから標準処理に渡す
    *
    * @returns {void}
    */
   const _Window_Options_processTouch = Window_Options.prototype.processTouch;
   Window_Options.prototype.processTouch = function() {
-    if (TouchInput.isTriggered()) {
+    // 標準処理はクリックを優先するため、クリックを伴わないキャンセルで値を戻す
+    const isTouchCancelWithoutClick = TouchInput.isCancelled() && TouchInput.isClicked() === false;
+    if (isTouchCancelWithoutClick) {
+      cancelValuePress(this);
+    } else if (TouchInput.isTriggered()) {
       beginValuePress(this);
     }
 
     const press = valuePressByWindow.get(this);
-
-    // 標準処理はクリックを優先するため、クリックを伴わないキャンセルだけを委ねる
-    const shouldHandleTouchCancel = TouchInput.isCancelled() && TouchInput.isClicked() === false;
-    if (press === undefined || shouldHandleTouchCancel) {
-      if (press !== undefined) {
-        const { index, valueBeforePress } = press;
-        const symbol = this.commandSymbol(index);
-
-        // 2 本目の指が遅れて届いたときは、画面を閉じる前に押し始めからの変更を音を鳴らさず戻す
-        if (this.getConfigValue(symbol) !== valueBeforePress) {
-          this.setConfigValue(symbol, valueBeforePress);
-          this.redrawItem(index);
-        }
-
-        valuePressByWindow.delete(this);
-      }
+    if (press === undefined) {
 
       _Window_Options_processTouch.call(this);
 
@@ -406,7 +423,8 @@
 
     const hit = touchedValueSide(this, touchPosition);
     const isPressRowSelected = this.index() === press.index;
-    const isPointerOnPressedSide = hit !== null && hit.index === press.index && hit.direction === press.direction;
+    const isPointerOnPressedSide =
+      hit !== null && hit.index === press.index && hit.direction === press.direction && hit.symbol === press.symbol;
     if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedSide === false) {
       press.canRepeat = false;
 
