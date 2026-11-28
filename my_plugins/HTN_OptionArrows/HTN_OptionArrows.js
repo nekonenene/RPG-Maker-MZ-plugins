@@ -1,0 +1,293 @@
+// --------------------------------------------------------------------------
+//
+// HTN_OptionArrows.js
+//
+// Copyright (c) 2026 hatonekoe
+// This software is released under the MIT License.
+// https://opensource.org/license/mit
+//
+// --------------------------------------------------------------------------
+
+/*:
+ * @target MZ
+ * @plugindesc Adds touch and mouse arrows to the options screen (v1.0.0)
+ * @author hatonekoe - https://hato-neko.x0.com
+ * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
+ *
+ * @help
+ * Enable this plugin in the Plugin Manager to add arrows to the options screen.
+ * Tap or click the left arrow to decrease the value and the right arrow to
+ * increase it. Hold down an arrow to repeat the change.
+ *
+ * Volume stops at 0% or 100%. For switches, left sets OFF and right sets ON.
+ * An arrow becomes dim when the value reaches its limit in that direction.
+ */
+
+/*:ja
+ * @target MZ
+ * @plugindesc オプション画面の値をタップやクリックで増減できる矢印を追加します (v1.0.0)
+ * @author ハトネコエ - https://hato-neko.x0.com
+ * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
+ *
+ * @help
+ * プラグイン管理で有効にすると、オプション画面に矢印が表示されます。
+ * 左の矢印をタップ・クリックすると値が下がり、右の矢印で上がります。
+ * 矢印を押し続けると、連続して増減できます。
+ *
+ * 音量は 0% または 100% で止まります。ON/OFF の項目は左で OFF、右で ON に
+ * なります。これ以上増減できない方向の矢印は半透明になります。
+ */
+
+(() => {
+  'use strict';
+
+  const arrowWidth = 40;
+  const pressedArrows = new WeakMap();
+
+  /**
+   * 値と左右の矢印を含む領域の左端を求める
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @param {Rectangle} rect 項目の文字描画領域
+   * @returns {number} 値欄の左端
+   */
+  function statusLeft(window, rect) {
+    return rect.x + rect.width - window.statusWidth() - arrowWidth * 2;
+  }
+
+  /**
+   * オプション項目の値の種類を判定する
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @param {string} symbol 項目のシンボル
+   * @param {*} value 現在の値
+   * @returns {?string} 音量、真偽値、または種類不明
+   */
+  function optionType(window, symbol, value) {
+    if (window.isVolumeSymbol(symbol)) {
+      return Number.isFinite(value) ? 'volume' : null;
+    }
+
+    return typeof value === 'boolean' ? 'boolean' : null;
+  }
+
+  /**
+   * 値が矢印の示す方向の上限または下限に達しているかを判定する
+   *
+   * @param {?string} type 値の種類
+   * @param {*} value 現在の値
+   * @param {number} direction 左は -1、右は 1
+   * @returns {boolean} 増減の限界に達しているか
+   */
+  function isAtLimit(type, value, direction) {
+    if (type === 'volume') {
+      return direction < 0 ? value <= 0 : value >= 100;
+    }
+
+    if (type === 'boolean') {
+      return value === (direction > 0);
+    }
+
+    return false;
+  }
+
+  /**
+   * 値欄の片側に三角形の矢印を描く
+   *
+   * @param {CanvasRenderingContext2D} context 描画先のコンテキスト
+   * @param {number} x 矢印欄の中心 X 座標
+   * @param {number} y 矢印欄の中心 Y 座標
+   * @param {number} direction 左は -1、右は 1
+   * @param {boolean} dim 半透明で描くか
+   * @returns {void}
+   */
+  function drawArrow(context, x, y, direction, dim) {
+    context.save();
+    context.fillStyle = ColorManager.normalColor();
+    if (dim) {
+      context.globalAlpha *= 0.5;
+    }
+
+    context.beginPath();
+    context.moveTo(x + 6 * direction, y);
+    context.lineTo(x - 6 * direction, y - 7);
+    context.lineTo(x - 6 * direction, y + 7);
+    context.closePath();
+    context.fill();
+    context.restore();
+  }
+
+  /**
+   * 項目名と、左右の矢印に挟まれた値を描く
+   *
+   * @param {number} index 描画する行のインデックス
+   * @returns {void}
+   */
+  Window_Options.prototype.drawItem = function(index) {
+    const rect = this.itemLineRect(index);
+    const left = statusLeft(this, rect);
+    const right = rect.x + rect.width;
+    const symbol = this.commandSymbol(index);
+    const value = this.getConfigValue(symbol);
+    const type = optionType(this, symbol, value);
+
+    this.resetTextColor();
+    this.changePaintOpacity(this.isCommandEnabled(index));
+    this.drawText(this.commandName(index), rect.x, rect.y, left - rect.x, 'left');
+    this.drawText(this.statusText(index), left + arrowWidth, rect.y, right - left - arrowWidth * 2, 'center');
+
+    const context = this.contents.context;
+    const centerY = rect.y + rect.height / 2;
+    drawArrow(context, left + arrowWidth / 2, centerY, -1, isAtLimit(type, value, -1));
+    drawArrow(context, right - arrowWidth / 2, centerY, 1, isAtLimit(type, value, 1));
+    this.contents._baseTexture.update();
+  };
+
+  /**
+   * 入力位置にある矢印を探す
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @returns {?{index: number, direction: number}} 矢印の行と向き
+   */
+  function touchedArrow(window) {
+    const touchPos = new Point(TouchInput.x, TouchInput.y);
+    const localPos = window.worldTransform.applyInverse(touchPos);
+    const index = window.hitTest(localPos.x, localPos.y);
+    if (index < 0) {
+      return null;
+    }
+
+    const x = window.origin.x + localPos.x - window.padding;
+    const rect = window.itemLineRect(index);
+    const left = statusLeft(window, rect);
+    const right = rect.x + rect.width;
+    if (x >= left && x < left + arrowWidth) {
+      return { index, direction: -1 };
+    }
+
+    if (x >= right - arrowWidth && x < right) {
+      return { index, direction: 1 };
+    }
+
+    return null;
+  }
+
+  /**
+   * 選択中の項目を矢印の向きに 1 段階変更する
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @param {{index: number, direction: number}} arrow 行と向き
+   * @returns {void}
+   */
+  function changeByArrow(window, arrow) {
+    const { index, direction } = arrow;
+    if (window.isCommandEnabled(index) === false) {
+      return;
+    }
+
+    const symbol = window.commandSymbol(index);
+    const value = window.getConfigValue(symbol);
+    if (isAtLimit(optionType(window, symbol, value), value, direction)) {
+      return;
+    }
+
+    if (direction < 0) {
+      window.cursorLeft();
+    } else {
+      window.cursorRight();
+    }
+  }
+
+  /**
+   * 押し始めた矢印の行を選択し、値を変更する
+   *
+   * @param {Window_Options} window オプションウィンドウ
+   * @returns {void}
+   */
+  function beginArrowPress(window) {
+    pressedArrows.delete(window);
+    if (window.isOpenAndActive() === false) {
+      return;
+    }
+
+    const arrow = touchedArrow(window);
+    if (arrow === null || (window.index() !== arrow.index && window.isCursorMovable() === false)) {
+      return;
+    }
+
+    pressedArrows.set(window, { ...arrow, repeating: true });
+    if (window.index() !== arrow.index) {
+      window.select(arrow.index);
+    }
+
+    changeByArrow(window, arrow);
+  }
+
+  /**
+   * 矢印を離すまで行の決定を抑え、同じ矢印上で長押しを処理する
+   *
+   * @returns {void}
+   */
+  const _Window_Options_processTouch = Window_Options.prototype.processTouch;
+  Window_Options.prototype.processTouch = function() {
+    if (TouchInput.isTriggered()) {
+      beginArrowPress(this);
+    }
+
+    const press = pressedArrows.get(this);
+    if (press === undefined || TouchInput.isCancelled()) {
+
+      _Window_Options_processTouch.call(this);
+
+      return;
+    }
+
+    if (TouchInput.isPressed() === false) {
+      pressedArrows.delete(this);
+
+      return;
+    }
+
+    if (TouchInput.isTriggered() || press.repeating === false) {
+      return;
+    }
+
+    const arrow = touchedArrow(this);
+    if (this.isOpenAndActive() === false || this.index() !== press.index ||
+        arrow?.index !== press.index || arrow.direction !== press.direction) {
+      press.repeating = false;
+    } else if (TouchInput.isRepeated()) {
+      changeByArrow(this, press);
+    }
+  };
+
+  /**
+   * 矢印を押し始めたときはタッチスクロールを始めない
+   *
+   * @returns {void}
+   */
+  const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
+  Window_Options.prototype.onTouchScrollStart = function() {
+    if (pressedArrows.has(this) === false) {
+
+      _Window_Options_onTouchScrollStart.call(this);
+
+    }
+  };
+
+  /**
+   * 項目名の幅を確保するため、矢印 2 つ分だけウィンドウの左右を広げる
+   *
+   * @returns {Rectangle} 幅と横位置を調整した矩形
+   */
+  const _Scene_Options_optionsWindowRect = Scene_Options.prototype.optionsWindowRect;
+  Scene_Options.prototype.optionsWindowRect = function() {
+
+    const rect = _Scene_Options_optionsWindowRect.call(this);
+
+    rect.x -= arrowWidth;
+    rect.width += arrowWidth * 2;
+
+    return rect;
+  };
+})();
