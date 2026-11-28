@@ -85,6 +85,39 @@
   const okAction = PluginManager.parameters('HTN_OptionArrows').OkAction ?? 'stopAtLimit';
   const arrowWidth = 40;
   const pressedArrows = new WeakMap();
+  let touchStartPosition;
+  let touchPosition;
+
+  /**
+   * 押下と解放が同じフレームに入っても押下位置を使えるようにする
+   *
+   * @param {number} x キャンバス上の X 座標
+   * @param {number} y キャンバス上の Y 座標
+   * @returns {void}
+   */
+  const _TouchInput_onTrigger = TouchInput._onTrigger;
+  TouchInput._onTrigger = function(x, y) {
+
+    _TouchInput_onTrigger.call(this, x, y);
+
+    touchStartPosition = new Point(x, y);
+    touchPosition = touchStartPosition;
+  };
+
+  /**
+   * 標準のドラッグ判定に満たない移動も矢印の長押し判定に使う
+   *
+   * @param {number} x キャンバス上の X 座標
+   * @param {number} y キャンバス上の Y 座標
+   * @returns {void}
+   */
+  const _TouchInput_onMove = TouchInput._onMove;
+  TouchInput._onMove = function(x, y) {
+
+    _TouchInput_onMove.call(this, x, y);
+
+    touchPosition = new Point(x, y);
+  };
 
   /**
    * 値と左右の矢印を含む領域の左端を求める
@@ -189,10 +222,10 @@
    * 入力位置にある矢印を探す
    *
    * @param {Window_Options} window オプションウィンドウ
+   * @param {Point} touchPos キャンバス上の入力位置
    * @returns {?{index: number, direction: number}} 矢印の行と向き
    */
-  function touchedArrow(window) {
-    const touchPos = new Point(TouchInput.x, TouchInput.y);
+  function touchedArrow(window, touchPos = new Point(TouchInput.x, TouchInput.y)) {
     const localPos = window.worldTransform.applyInverse(touchPos);
     const index = window.hitTest(localPos.x, localPos.y);
     if (index < 0) {
@@ -252,7 +285,7 @@
       return;
     }
 
-    const arrow = touchedArrow(window);
+    const arrow = touchedArrow(window, touchStartPosition);
     if (arrow === null || (window.index() !== arrow.index && window.isCursorMovable() === false)) {
       return;
     }
@@ -290,15 +323,15 @@
       return;
     }
 
-    if (TouchInput.isTriggered() || press.repeating === false) {
+    if (press.repeating === false) {
       return;
     }
 
-    const arrow = touchedArrow(this);
+    const arrow = touchedArrow(this, touchPosition);
     if (this.isOpenAndActive() === false || this.index() !== press.index ||
         arrow?.index !== press.index || arrow.direction !== press.direction) {
       press.repeating = false;
-    } else if (TouchInput.isRepeated()) {
+    } else if (TouchInput.isTriggered() === false && TouchInput.isRepeated()) {
       changeByArrow(this, press);
     }
   };
