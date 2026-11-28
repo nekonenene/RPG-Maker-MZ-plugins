@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets what happens when you press OK or tap or click to the left of the selected row's value area.
+ * @desc For volume and ON/OFF options, sets what happens when you press OK or tap or click the selected row to the left of its value area.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -41,10 +41,11 @@
  * dims and pressing that side leaves the value unchanged.
  *
  * Hold down either side of the value area to repeat the change. If your finger
- * or pointer leaves the side where you started, the changes stop until you
- * press the value area again.
- * Keep the finger that pressed the value area down and tap the screen with a
- * second finger to cancel. This restores the value from before the first press.
+ * or pointer leaves the side of the row where you started, the changes stop
+ * until you press the value area again.
+ * While holding down the value area with one finger, tap the screen with
+ * another finger. This restores the value you started with and closes the
+ * options screen.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
  * when you press OK or tap or click the name area of the selected row.
@@ -89,10 +90,10 @@
  * 値は変わりません。
  *
  * 値の欄を長押しすると、値を繰り返し増減できます。
- * 指やポインターが押し始めた側の範囲から外れると、押し直すまで
+ * 指やポインターが押し始めた行の同じ側から外れると、押し直すまで
  * 繰り返しが止まります。
- * 値の欄を押した指を離さずに、もう 1 本の指で画面をタップして
- * キャンセルすると、値は最初の指で押す前の状態に戻ります。
+ * 値の欄を押したまま、もう 1 本の指で画面をタップすると、
+ * 押す前の値に戻り、オプション画面が閉じます。
  *
  * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
  * 項目名の欄をタップ・クリックしたときの動作を
@@ -301,8 +302,7 @@
   }
 
   /**
-   * 選択中の項目を押した側に応じて 1 段階変更する
-   * 押した行が選択済みであることを前提とする
+   * 押し始めた設定が同じ行で選択されているときだけ、押した側に応じて値を 1 段階変える
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {{index: number, direction: number, symbol: string}} hit 行、向き、設定のシンボル
@@ -311,6 +311,7 @@
   function changeByValueSide(window, hit) {
     const { index, direction, symbol } = hit;
 
+    // 左右キーの処理は現在の選択行の設定値を変えるため、行番号とシンボルの両方を照合する
     if (window.index() !== index || window.currentSymbol() !== symbol || window.isCommandEnabled(index) === false) {
       return;
     }
@@ -376,6 +377,7 @@
     if (window.getConfigValue(symbol) !== valueBeforePress) {
       window.setConfigValue(symbol, valueBeforePress);
 
+      // 押下後に項目の並びが変わることがあるため、復元した設定の現在の行を探す
       const index = window.findSymbol(symbol);
       if (index >= 0) {
         window.redrawItem(index);
@@ -387,7 +389,8 @@
 
   /**
    * 値欄の押下から解放までタップ・クリックによる決定を抑える
-   * 押し始めた行の同じ側を長押しすると値を繰り返し変更し、一度その範囲から外れたら押し直すまで繰り返さない
+   * 押し始めた設定が同じ行で選択され、指やポインターがその行の同じ側にある間は値を繰り返し変更する
+   * 一度その範囲から外れたら、押し直すまで繰り返さない
    * 値欄の押下中にキャンセルされたら、押下前の値に戻してから標準処理に渡す
    *
    * @returns {void}
@@ -423,9 +426,9 @@
 
     const hit = touchedValueSide(this, touchPosition);
     const isPressRowSelected = this.index() === press.index;
-    const isPointerOnPressedSide =
+    const isPointerOnPressedOptionSide =
       hit !== null && hit.index === press.index && hit.direction === press.direction && hit.symbol === press.symbol;
-    if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedSide === false) {
+    if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedOptionSide === false) {
       press.canRepeat = false;
 
       return;
