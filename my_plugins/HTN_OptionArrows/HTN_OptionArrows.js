@@ -16,6 +16,16 @@
  * @author hatonekoe - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
+ * @param EdgeBehavior
+ * @text Behavior at the ends
+ * @desc What happens when you tap or click an arrow while the value is already at that end.
+ * @type select
+ * @default stop
+ * @option Stop at the end
+ * @value stop
+ * @option Loop
+ * @value loop
+ *
  * @help
  * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
  * options. Other options use their original display and controls.
@@ -23,10 +33,14 @@
  * The value area includes the arrows and the displayed value. Tap or click
  * its left half to decrease the value by one step, or its right half to
  * increase it by one step. This also selects the option if needed.
- * When you adjust volume in the value area, it stops at 0% or 100%.
  * For ON/OFF options, the left side sets OFF and the right side sets ON.
- * When the value reaches its limit in one direction, the corresponding arrow
- * dims and pressing that side leaves the value unchanged.
+ *
+ * Behavior at the ends (EdgeBehavior) controls what happens when you press
+ * the side whose end the value has already reached.
+ * - Stop at the end (stop, default): the value stays unchanged. Volume stops
+ *   at 0% or 100%, and the arrow on that side dims.
+ * - Loop (loop): the value moves to the other end. Volume goes from 100% to
+ *   0% or from 0% to 100%, and ON/OFF options toggle.
  *
  * Hold down either side of the value area to repeat the change. If your finger
  * or pointer leaves the side of the row where you started, the changes stop
@@ -40,7 +54,7 @@
  * part of the row to the left of the value area.
  *
  * The OK key and the left and right keys keep the default RPG Maker MZ
- * behavior.
+ * behavior, regardless of Behavior at the ends.
  */
 
 /*:ja
@@ -48,6 +62,16 @@
  * @plugindesc オプション画面に、タップ・クリックで値を増減できる矢印を追加します (v1.0.0)
  * @author ハトネコエ - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
+ *
+ * @param EdgeBehavior
+ * @text 両端での動作
+ * @desc 値がすでに端にあるとき、その側の矢印をタップ・クリックしたときの動作
+ * @type select
+ * @default stop
+ * @option 端で止める
+ * @value stop
+ * @option ループする
+ * @value loop
  *
  * @help
  * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
@@ -57,10 +81,14 @@
  * 左半分（◀ 側）をタップ・クリックすると値が 1 段階下がり、
  * 右半分（▶ 側）で 1 段階上がります。
  * 値の欄を押すと、未選択の項目もその場で選択されます。
- * 値の欄で音量を調整すると、0% と 100% で止まります。
  * ON/OFF の項目は左側で OFF、右側で ON になります。
- * これ以上増減できない方向の矢印は半透明になり、その側を押しても
- * 値は変わりません。
+ *
+ * 値がすでに端にあるとき、その側を押したときの動作は
+ * 「両端での動作」（EdgeBehavior）で選べます。
+ * - 端で止める（stop、デフォルト）では、値は変わりません。音量は 0% と
+ *   100% で止まり、その側の矢印は半透明になります。
+ * - ループする（loop）では、反対の端へ移ります。音量は 100% の次が
+ *   0%、0% の次が 100% になり、ON/OFF の項目は切り替わります。
  *
  * 値の欄を長押しすると、値を繰り返し増減できます。
  * 指やポインターが押し始めた行の同じ側から外れると、押し直すまで
@@ -72,12 +100,14 @@
  * 項目が選択されるだけで、値は変わりません。
  * 項目名の欄は、値の欄より左の部分です。
  *
- * 決定キーと左右キーの動作は、ツクール標準のままです。
+ * 決定キーと左右キーの動作は、「両端での動作」に関係なく
+ * ツクール標準のままです。
  */
 
 (() => {
   'use strict';
 
+  const stopsAtEdge = PluginManager.parameters('HTN_OptionArrows').EdgeBehavior !== 'loop';
   const arrowAreaWidth = 40;
   const valuePressByWindow = new WeakMap();
   let touchStartPosition;
@@ -146,14 +176,14 @@
   }
 
   /**
-   * 値が矢印の示す方向の上限または下限に達しているかを判定する
+   * 値が矢印の示す方向の端に達しているかを判定する
    *
    * @param {?string} type 値の種類
    * @param {*} value 現在の値
    * @param {number} direction 左は -1、右は 1
-   * @returns {boolean} 増減の限界に達しているか
+   * @returns {boolean} 端に達しているか
    */
-  function isAtLimit(type, value, direction) {
+  function isAtEdge(type, value, direction) {
     if (type === 'volume') {
       return direction < 0 ? value <= 0 : value >= 100;
     }
@@ -163,6 +193,22 @@
     }
 
     return false;
+  }
+
+  /**
+   * ループする設定で、端から反対側へ移ったときの値を求める
+   *
+   * @param {string} type 値の種類
+   * @param {number} direction 左は -1、右は 1
+   * @returns {number|boolean} 反対側の端の値
+   */
+  function wrappedValue(type, direction) {
+    if (type === 'volume') {
+      return direction < 0 ? 100 : 0;
+    }
+
+    // ON/OFF は OFF で左を押すと ON、ON で右を押すと OFF にする
+    return direction < 0;
   }
 
   /**
@@ -223,8 +269,9 @@
 
     const context = this.contents.context;
     const centerY = rect.y + rect.height / 2;
-    drawArrow(context, statusLeft + arrowAreaWidth / 2, centerY, -1, isAtLimit(type, value, -1));
-    drawArrow(context, statusRight - arrowAreaWidth / 2, centerY, 1, isAtLimit(type, value, 1));
+    // ループする設定では、端でも押せるため矢印を薄くしない
+    drawArrow(context, statusLeft + arrowAreaWidth / 2, centerY, -1, stopsAtEdge && isAtEdge(type, value, -1));
+    drawArrow(context, statusRight - arrowAreaWidth / 2, centerY, 1, stopsAtEdge && isAtEdge(type, value, 1));
 
     // Canvas に直接描いた矢印をテクスチャに反映する
     this.contents.baseTexture.update();
@@ -268,6 +315,7 @@
 
   /**
    * 押し始めた設定が同じ行で選択されているときだけ、押した側に応じて値を 1 段階変える
+   * 値がすでに押した側の端にあるときは、設定に応じて止めるか反対の端へ移す
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {{index: number, direction: number, symbol: string}} hit 行、向き、設定のシンボル
@@ -284,7 +332,15 @@
     const value = window.getConfigValue(symbol);
     const type = optionType(window, symbol, value);
 
-    if (type === null || isAtLimit(type, value, direction)) {
+    if (type === null) {
+      return;
+    }
+
+    if (isAtEdge(type, value, direction)) {
+      if (stopsAtEdge === false) {
+        window.changeValue(symbol, wrappedValue(type, direction));
+      }
+
       return;
     }
 
