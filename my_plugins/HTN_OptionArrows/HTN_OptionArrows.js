@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the selected row outside the arrows’ touch and click areas.
+ * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the selected row outside the arrows’ tap and click areas.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -40,12 +40,13 @@
  * one direction, the corresponding arrow dims and leaves the value unchanged
  * when pressed.
  *
- * Hold down an arrow to repeat the change. If your finger or pointer moves
- * off that arrow, the changes stop until you press an arrow again.
+ * Hold down an arrow to repeat the change. If your finger or pointer leaves
+ * that arrow’s tap and click area, the changes stop until you press an arrow
+ * again.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
  * when you press OK or tap or click the selected row outside the arrows’
- * touch and click areas.
+ * tap and click areas.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -83,8 +84,9 @@
  * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
  * これ以上増減できない方向の矢印は半透明になり、押しても値は変わりません。
  *
- * 矢印を長押しすると、値を繰り返し増減できます。押し始めた矢印から指や
- * ポインターが外れると、押し直すまで繰り返しが止まります。
+ * 矢印を長押しすると、値を繰り返し増減できます。
+ * 指やポインターが、押し始めた矢印の操作範囲から外れると、押し直すまで
+ * 繰り返しが止まります。
  *
  * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
  * 矢印の操作範囲の外をタップ・クリックしたときの動作を
@@ -453,6 +455,9 @@
 
     const width = Math.min(rect.width + arrowAreaWidth * 2, Graphics.boxWidth);
     const x = rect.x - (width - rect.width) / 2;
+
+    // 標準では戻るボタンを先に生成し、オプションウィンドウと同じウィンドウレイヤーに置くため、
+    // 座標をそのまま比較できる
     const cancelButton = this._cancelButton;
 
     if (width > rect.width && cancelButton != null) {
@@ -460,7 +465,8 @@
         x < cancelButton.x + cancelButton.width && x + width > cancelButton.x &&
         rect.y < cancelButton.y + cancelButton.height && rect.y + rect.height > cancelButton.y;
 
-      // 拡幅で戻るボタンと重なると 1 回のタップで両方が反応するため、元の配置を使う
+      // 拡幅したウィンドウと戻るボタンが重なると、1 回のタップで項目と戻るボタンの
+      // 両方が反応することがあるため、元の配置を使う
       if (overlapsCancelButton) {
         return rect;
       }
