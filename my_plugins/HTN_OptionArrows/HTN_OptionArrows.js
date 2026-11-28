@@ -317,17 +317,6 @@
   }
 
   /**
-   * タッチ位置にクリック可能な戻るボタンがあるかを調べる
-   *
-   * @returns {boolean} 戻るボタンがタッチ位置にあるか
-   */
-  function isCancelButtonTouched() {
-    const cancelButton = SceneManager._scene?._cancelButton;
-
-    return cancelButton != null && cancelButton.isClickEnabled() && cancelButton.isBeingTouched();
-  }
-
-  /**
    * 押し始めた矢印の行を選択し、値を変更する
    *
    * @param {Window_Options} window オプションウィンドウ
@@ -336,11 +325,6 @@
   function beginArrowPress(window) {
     arrowPressByWindow.delete(window);
     if (window.isOpenAndActive() === false) {
-      return;
-    }
-
-    // 矢印と重なる位置では、設定を変更せずに戻るボタンへタッチを譲る
-    if (isCancelButtonTouched()) {
       return;
     }
 
@@ -406,21 +390,6 @@
   };
 
   /**
-   * 戻るボタンのクリックでオプション項目も決定するのを防ぐ
-   *
-   * @returns {boolean} タップ・クリックによる項目の決定を許可するか
-   */
-  const _Window_Options_isTouchOkEnabled = Window_Options.prototype.isTouchOkEnabled;
-  Window_Options.prototype.isTouchOkEnabled = function() {
-    // 戻る操作が処理されるのは解放フレームの次の入力更新
-    if (isCancelButtonTouched()) {
-      return false;
-    }
-
-    return _Window_Options_isTouchOkEnabled.call(this);
-  };
-
-  /**
    * 矢印を押し始めたときはタッチスクロールを始めない
    * 標準の更新順では processTouch がタッチスクロール処理より先に実行されるため、
    * そこで記録した押下状態を使う
@@ -469,6 +438,7 @@
   /**
    * 項目名の幅を確保するため、ウィンドウ幅に矢印 2 つ分を足す
    * UI エリアの幅を上限とし、横方向の中心を保つ
+   * 拡幅後に戻るボタンと重なる場合は元の矩形を使う
    *
    * @returns {Rectangle} 幅と横位置を調整した矩形
    */
@@ -478,7 +448,21 @@
     const rect = _Scene_Options_optionsWindowRect.call(this);
 
     const width = Math.min(rect.width + arrowAreaWidth * 2, Graphics.boxWidth);
-    rect.x -= (width - rect.width) / 2;
+    const x = rect.x - (width - rect.width) / 2;
+    const cancelButton = this._cancelButton;
+
+    if (width > rect.width && cancelButton != null) {
+      const overlapsCancelButton =
+        x < cancelButton.x + cancelButton.width && x + width > cancelButton.x &&
+        rect.y < cancelButton.y + cancelButton.height && rect.y + rect.height > cancelButton.y;
+
+      // 拡幅で戻るボタンと重なると 1 回のタップで両方が反応するため、元の配置を使う
+      if (overlapsCancelButton) {
+        return rect;
+      }
+    }
+
+    rect.x = x;
     rect.width = width;
 
     return rect;
