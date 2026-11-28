@@ -18,14 +18,14 @@
  *
  * @param OkAction
  * @text OK action
- * @desc Action when tapping or clicking an option row outside its arrows, or pressing the OK key.
+ * @desc For volume and ON/OFF options, controls what happens when you press OK or tap or click the row outside its arrows.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
  * @value stopAtLimit
  * @option Loop
  * @value loop
- * @option Do nothing
+ * @option Keep the current value
  * @value none
  *
  * @help
@@ -33,23 +33,23 @@
  * options. Other options use their original display and controls.
  *
  * Tap or click the left arrow to decrease the value by one step or the right
- * arrow to increase it by one step. A single tap or click also selects the row
- * if needed. Volume stops at 0% or 100% when using the arrows. For ON/OFF
- * options, the left arrow sets OFF and the right arrow sets ON. An arrow dims
- * when the value reaches its limit in that direction.
+ * arrow to increase it by one step. For an unselected option, one tap or click
+ * on an arrow selects the row and changes its value. Volume stops at 0% or
+ * 100% when using the arrows. For ON/OFF options, the left arrow sets OFF and
+ * the right arrow sets ON. An arrow dims when the value reaches its limit in
+ * that direction.
  *
  * Hold down an arrow to repeat the change. If your finger or pointer moves
  * off that arrow, the changes stop until you press an arrow again.
  *
- * Use OK action (OkAction) to choose what happens when you tap or click an
- * option row outside its arrows, or press the OK key.
+ * For volume and ON/OFF options, OK action (OkAction) controls what happens
+ * when you press OK or tap or click the row outside its arrows.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
  *   volume by one step would take it above 100%, it wraps to 0%.
  *   ON/OFF options toggle.
- * - Do nothing (none): keeps the current volume or ON/OFF value.
- * Options with unrecognized value types use their original OK behavior.
+ * - Keep the current value (none): keeps the volume or ON/OFF value.
  */
 
 /*:ja
@@ -60,14 +60,14 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの動作
+ * @desc 音量と ON/OFF の項目で、行内の矢印以外をタップ・クリックしたときや決定キーを押したときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
  * @value stopAtLimit
  * @option ループする
  * @value loop
- * @option 何もしない
+ * @option 値を変更しない
  * @value none
  *
  * @help
@@ -75,7 +75,7 @@
  * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
  * ◀ をタップ・クリックすると値が 1 段階下がり、▶ で 1 段階上がります。
- * 別の行の矢印も、1 回の操作で行の選択と値の変更ができます。
+ * 選択していない項目の矢印も、1 回押すだけでその項目を選んで値を変更できます。
  * 矢印で音量を下げると 0%、上げると 100% で止まります。
  * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
  * これ以上増減できない方向の矢印は半透明になります。
@@ -83,14 +83,13 @@
  * 矢印を長押しすると、値を繰り返し増減できます。押し始めた矢印から指や
  * ポインターが外れると、押し直すまで繰り返しが止まります。
  *
- * 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの
- * 動作を「決定時の動作」（OkAction）で選べます。
+ * 音量と ON/OFF の項目では、行内の矢印以外をタップ・クリックしたときや
+ * 決定キーを押したときの動作を「決定時の動作」（OkAction）で選べます。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
  * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
  *   100% を超える場合は 0% に戻ります。ON/OFF の項目は切り替わります。
- * - 何もしない（none）では、音量と ON/OFF の値をそのままにします。
- * 値の種類を判定できない項目は、元の決定処理を使います。
+ * - 値を変更しない（none）では、音量と ON/OFF の値をそのままにします。
  */
 
 (() => {
@@ -289,6 +288,7 @@
 
   /**
    * 選択中の項目を矢印の向きに 1 段階変更する
+   * 押した矢印の行が選択済みであることを前提とする
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {{index: number, direction: number}} arrow 行と向き
@@ -353,6 +353,8 @@
     }
 
     const press = arrowPressByWindow.get(this);
+
+    // 標準処理はクリックを優先するため、クリックを伴わないキャンセルだけを委ねる
     const shouldHandleTouchCancel = TouchInput.isCancelled() && TouchInput.isClicked() === false;
     if (press === undefined || shouldHandleTouchCancel) {
 
@@ -427,12 +429,12 @@
       }
     }
 
-    // ループする場合や独自処理の対象外の項目は元の決定処理に任せる
+    // stopAtLimit でも ON/OFF の切り替えは標準の決定処理に任せる
     _Window_Options_processOk.call(this);
   };
 
   /**
-   * 項目名の幅を確保するため、画面に収まる範囲でウィンドウを左右に矢印 1 つ分ずつ広げる
+   * 項目名の幅を確保するため、幅に矢印 2 つ分を足し、画面幅を上限として元の矩形の中央を保つ
    *
    * @returns {Rectangle} 幅と横位置を調整した矩形
    */
