@@ -16,18 +16,6 @@
  * @author hatonekoe - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
- * @param OkAction
- * @text OK action
- * @desc For volume and ON/OFF options, sets what happens when you press the OK key.
- * @type select
- * @default stopAtLimit
- * @option Stop at the limit
- * @value stopAtLimit
- * @option Loop
- * @value loop
- * @option Keep the current value
- * @value none
- *
  * @help
  * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
  * options. Other options use their original display and controls.
@@ -51,14 +39,8 @@
  * selects the option and leaves its value unchanged. The name area is the
  * part of the row to the left of the value area.
  *
- * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press the OK key.
- * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
- *   100%. ON/OFF options toggle.
- * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
- *   volume by one step would take it above 100%, it wraps to 0%.
- *   ON/OFF options toggle.
- * - Keep the current value (none): keeps the volume or ON/OFF value.
+ * The OK key and the left and right keys keep the default RPG Maker MZ
+ * behavior.
  */
 
 /*:ja
@@ -66,18 +48,6 @@
  * @plugindesc オプション画面に、タップ・クリックで値を増減できる矢印を追加します (v1.0.0)
  * @author ハトネコエ - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
- *
- * @param OkAction
- * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押したときの動作
- * @type select
- * @default stopAtLimit
- * @option 上限で止める
- * @value stopAtLimit
- * @option ループする
- * @value loop
- * @option 値を変更しない
- * @value none
  *
  * @help
  * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
@@ -102,22 +72,12 @@
  * 項目が選択されるだけで、値は変わりません。
  * 項目名の欄は、値の欄より左の部分です。
  *
- * 音量と ON/OFF の項目で決定キーを押したときの動作は、
- * 「決定時の動作」（OkAction）で選べます。
- * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
- *   止まります。ON/OFF の項目は切り替わります。
- * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
- *   100% を超える場合は 0% に戻ります。ON/OFF の項目は切り替わります。
- * - 値を変更しない（none）では、音量と ON/OFF の値をそのままにします。
+ * 決定キーと左右キーの動作は、ツクール標準のままです。
  */
 
 (() => {
   'use strict';
 
-  const configuredOkAction = PluginManager.parameters('HTN_OptionArrows').OkAction;
-  const okAction = configuredOkAction === 'loop' || configuredOkAction === 'none'
-    ? configuredOkAction
-    : 'stopAtLimit';
   const arrowAreaWidth = 40;
   const valuePressByWindow = new WeakMap();
   let touchStartPosition;
@@ -479,33 +439,6 @@
     }
 
     _Window_Options_onTouchOk.call(this);
-  };
-
-  /**
-   * 決定キーを押したときの動作を切り替える
-   *
-   * @returns {void}
-   */
-  const _Window_Options_processOk = Window_Options.prototype.processOk;
-  Window_Options.prototype.processOk = function() {
-    const symbol = this.currentSymbol();
-    if (symbol !== null && okAction !== 'loop') {
-      const type = optionType(this, symbol, this.getConfigValue(symbol));
-      if (okAction === 'none' && type !== null) {
-        return;
-      }
-
-      if (okAction === 'stopAtLimit' && type === 'volume') {
-        const increase = true;
-        const wrap = false;
-        this.changeVolume(symbol, increase, wrap);
-
-        return;
-      }
-    }
-
-    // stopAtLimit でも ON/OFF の切り替えは標準の決定処理に任せる
-    _Window_Options_processOk.call(this);
   };
 
   /**
