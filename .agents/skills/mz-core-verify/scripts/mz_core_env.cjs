@@ -562,7 +562,7 @@ const data = {
     removeByWalking: false, restriction: 0, stepsToRemove: 100, traits: [], ...overrides,
   }),
   item: (overrides = {}) => ({
-    id: 1, name: '', animationId: 0, consumable: true, damage: damage(overrides.damage), description: '', effects: [],
+    id: 1, name: '', animationId: 0, consumable: true, description: '', effects: [],
     hitType: 0, iconIndex: 0, itypeId: 1, note: '', occasion: 0, price: 0, repeats: 1, scope: 7, speed: 0,
     successRate: 100, tpGain: 0, ...overrides, damage: damage(overrides.damage),
   }),
