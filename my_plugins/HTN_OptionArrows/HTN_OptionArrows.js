@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, controls what happens when you press OK or tap or click the row outside its arrows.
+ * @desc Sets how volume and ON/OFF options respond to the OK key or to a tap or click outside the arrows on the selected row.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -33,17 +33,17 @@
  * options. Other options use their original display and controls.
  *
  * Tap or click the left arrow to decrease the value by one step or the right
- * arrow to increase it by one step. For an unselected option, one tap or click
- * on an arrow selects the row and changes its value. Volume stops at 0% or
- * 100% when using the arrows. For ON/OFF options, the left arrow sets OFF and
- * the right arrow sets ON. An arrow dims when the value reaches its limit in
- * that direction.
+ * arrow to increase it by one step. Tapping or clicking an arrow also selects
+ * its option. Volume stops at 0% or 100% when using the arrows. For ON/OFF
+ * options, the left arrow sets OFF and the right arrow sets ON. When the
+ * value reaches its limit in one direction, the corresponding arrow dims and
+ * leaves the value unchanged when pressed.
  *
  * Hold down an arrow to repeat the change. If your finger or pointer moves
  * off that arrow, the changes stop until you press an arrow again.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press OK or tap or click the row outside its arrows.
+ * when you press OK or tap or click outside the arrows on the selected row.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -60,7 +60,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、行内の矢印以外をタップ・クリックしたときや決定キーを押したときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で矢印以外の部分をタップ・クリックしたときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -75,16 +75,16 @@
  * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
  * ◀ をタップ・クリックすると値が 1 段階下がり、▶ で 1 段階上がります。
- * 選択していない項目の矢印も、1 回押すだけでその項目を選んで値を変更できます。
+ * 選択していない項目も、矢印を 1 回押すだけで選べます。
  * 矢印で音量を下げると 0%、上げると 100% で止まります。
  * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
- * これ以上増減できない方向の矢印は半透明になります。
+ * これ以上増減できない方向の矢印は半透明になり、押しても値は変わりません。
  *
  * 矢印を長押しすると、値を繰り返し増減できます。押し始めた矢印から指や
  * ポインターが外れると、押し直すまで繰り返しが止まります。
  *
- * 音量と ON/OFF の項目では、行内の矢印以外をタップ・クリックしたときや
- * 決定キーを押したときの動作を「決定時の動作」（OkAction）で選べます。
+ * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で矢印以外の
+ * 部分をタップ・クリックしたときの動作を「決定時の動作」（OkAction）で選べます。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
  * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
@@ -99,7 +99,7 @@
   const okAction = configuredOkAction === 'loop' || configuredOkAction === 'none'
     ? configuredOkAction
     : 'stopAtLimit';
-  const arrowWidth = 40;
+  const arrowAreaWidth = 40;
   const arrowPressByWindow = new WeakMap();
   let touchStartPosition;
   let touchPosition;
@@ -144,7 +144,7 @@
    */
   function statusAreaBounds(window, rect) {
     const statusRight = rect.x + rect.width;
-    const statusLeft = statusRight - window.statusWidth() - arrowWidth * 2;
+    const statusLeft = statusRight - window.statusWidth() - arrowAreaWidth * 2;
 
     return { statusLeft, statusRight };
   }
@@ -233,8 +233,8 @@
 
     const rect = this.itemLineRect(index);
     const { statusLeft, statusRight } = statusAreaBounds(this, rect);
-    const valueLeft = statusLeft + arrowWidth;
-    const valueWidth = statusRight - arrowWidth - valueLeft;
+    const valueLeft = statusLeft + arrowAreaWidth;
+    const valueWidth = statusRight - arrowAreaWidth - valueLeft;
 
     this.resetTextColor();
     this.changePaintOpacity(this.isCommandEnabled(index));
@@ -243,8 +243,8 @@
 
     const context = this.contents.context;
     const centerY = rect.y + rect.height / 2;
-    drawArrow(context, statusLeft + arrowWidth / 2, centerY, -1, isAtLimit(type, value, -1));
-    drawArrow(context, statusRight - arrowWidth / 2, centerY, 1, isAtLimit(type, value, 1));
+    drawArrow(context, statusLeft + arrowAreaWidth / 2, centerY, -1, isAtLimit(type, value, -1));
+    drawArrow(context, statusRight - arrowAreaWidth / 2, centerY, 1, isAtLimit(type, value, 1));
 
     // Canvas に直接描いた矢印をテクスチャに反映する
     this.contents.baseTexture.update();
@@ -275,11 +275,11 @@
     const rect = window.itemLineRect(index);
     const { statusLeft, statusRight } = statusAreaBounds(window, rect);
 
-    if (x >= statusLeft && x < statusLeft + arrowWidth) {
+    if (x >= statusLeft && x < statusLeft + arrowAreaWidth) {
       return { index, direction: -1 };
     }
 
-    if (x >= statusRight - arrowWidth && x < statusRight) {
+    if (x >= statusRight - arrowAreaWidth && x < statusRight) {
       return { index, direction: 1 };
     }
 
@@ -422,6 +422,8 @@
 
   /**
    * 矢印を押し始めたときはタッチスクロールを始めない
+   * 標準の更新順では processTouch がタッチスクロール処理より先に実行されるため、
+   * そこで記録した押下状態を使う
    *
    * @returns {void}
    */
@@ -438,7 +440,7 @@
   };
 
   /**
-   * 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの動作を切り替える
+   * 決定キーを押したときや、選択中の行で矢印以外の部分をタップ・クリックしたときの動作を切り替える
    *
    * @returns {void}
    */
@@ -465,7 +467,8 @@
   };
 
   /**
-   * 項目名の幅を確保するため、幅に矢印 2 つ分を足し、画面幅を上限として元の矩形の中央を保つ
+   * 項目名の幅を確保するため、ウィンドウ幅に矢印 2 つ分を足す
+   * UI エリアの幅を上限とし、横方向の中心を保つ
    *
    * @returns {Rectangle} 幅と横位置を調整した矩形
    */
@@ -474,7 +477,7 @@
 
     const rect = _Scene_Options_optionsWindowRect.call(this);
 
-    const width = Math.min(rect.width + arrowWidth * 2, Graphics.boxWidth);
+    const width = Math.min(rect.width + arrowAreaWidth * 2, Graphics.boxWidth);
     rect.x -= (width - rect.width) / 2;
     rect.width = width;
 
