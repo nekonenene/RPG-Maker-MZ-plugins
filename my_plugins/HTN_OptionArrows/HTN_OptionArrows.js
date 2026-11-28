@@ -395,6 +395,9 @@
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
     if (arrowPressByWindow.has(this)) {
+      // 慣性スクロールで押した矢印がずれないよう、標準の押下時と同じく加速度を止める
+      this.setScrollAccel(0, 0);
+
       return;
     }
 
