@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc Sets how volume and ON/OFF options respond to the OK key or to a tap or click outside the arrows on the selected row.
+ * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the selected row outside the arrows’ touch and click areas.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -33,17 +33,19 @@
  * options. Other options use their original display and controls.
  *
  * Tap or click the left arrow to decrease the value by one step or the right
- * arrow to increase it by one step. Tapping or clicking an arrow also selects
- * its option. Volume stops at 0% or 100% when using the arrows. For ON/OFF
- * options, the left arrow sets OFF and the right arrow sets ON. When the
- * value reaches its limit in one direction, the corresponding arrow dims and
- * leaves the value unchanged when pressed.
+ * arrow to increase it by one step. You can also tap or click the area around
+ * each arrow. Tapping or clicking an arrow also selects its option. Volume
+ * stops at 0% or 100% when using the arrows. For ON/OFF options, the left arrow
+ * sets OFF and the right arrow sets ON. When the value reaches its limit in
+ * one direction, the corresponding arrow dims and leaves the value unchanged
+ * when pressed.
  *
  * Hold down an arrow to repeat the change. If your finger or pointer moves
  * off that arrow, the changes stop until you press an arrow again.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press OK or tap or click outside the arrows on the selected row.
+ * when you press OK or tap or click the selected row outside the arrows’
+ * touch and click areas.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -60,7 +62,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で矢印以外の部分をタップ・クリックしたときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で矢印の操作範囲の外をタップ・クリックしたときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -75,6 +77,7 @@
  * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
  * ◀ をタップ・クリックすると値が 1 段階下がり、▶ で 1 段階上がります。
+ * 矢印の周りを押しても同じように操作できます。
  * 選択していない項目も、矢印を 1 回押すだけで選べます。
  * 矢印で音量を下げると 0%、上げると 100% で止まります。
  * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
@@ -83,8 +86,9 @@
  * 矢印を長押しすると、値を繰り返し増減できます。押し始めた矢印から指や
  * ポインターが外れると、押し直すまで繰り返しが止まります。
  *
- * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で矢印以外の
- * 部分をタップ・クリックしたときの動作を「決定時の動作」（OkAction）で選べます。
+ * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
+ * 矢印の操作範囲の外をタップ・クリックしたときの動作を
+ * 「決定時の動作」（OkAction）で選べます。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
  * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
@@ -409,7 +413,7 @@
   };
 
   /**
-   * 決定キーを押したときや、選択中の行で矢印以外の部分をタップ・クリックしたときの動作を切り替える
+   * 決定キーを押したときや、選択中の行で矢印の操作範囲の外をタップ・クリックしたときの動作を切り替える
    *
    * @returns {void}
    */
