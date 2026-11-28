@@ -14,6 +14,18 @@
  * @author hatonekoe - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
+ * @param OkAction
+ * @text OK action
+ * @desc What happens when you tap outside the arrows on a row or press the OK key.
+ * @type select
+ * @default stopAtLimit
+ * @option Stop at the limit
+ * @value stopAtLimit
+ * @option Loop
+ * @value loop
+ * @option Do nothing
+ * @value none
+ *
  * @help
  * Enable this plugin in the Plugin Manager to add arrows to the options screen.
  * Tap or click the left arrow to decrease the value and the right arrow to
@@ -21,6 +33,14 @@
  *
  * Volume stops at 0% or 100%. For switches, left sets OFF and right sets ON.
  * An arrow becomes dim when the value reaches its limit in that direction.
+ *
+ * OkAction controls row taps outside the arrows and the OK key.
+ * - Stop at the limit (stopAtLimit, default): raises volume up to 100%.
+ *   ON/OFF options toggle.
+ * - Loop (loop): uses the default RPG Maker MZ behavior. Volume wraps to 0%
+ *   after 100% and ON/OFF options toggle.
+ * - Do nothing (none): keeps the current volume or ON/OFF value.
+ * Options with unrecognized value types use their original OK behavior.
  */
 
 /*:ja
@@ -29,6 +49,18 @@
  * @author ハトネコエ - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
+ * @param OkAction
+ * @text 決定時の動作
+ * @desc 矢印以外の部分をタップしたときや、決定キーを押したときの動作
+ * @type select
+ * @default stopAtLimit
+ * @option 上限で止める
+ * @value stopAtLimit
+ * @option ループする
+ * @value loop
+ * @option 何もしない
+ * @value none
+ *
  * @help
  * プラグイン管理で有効にすると、オプション画面に矢印が表示されます。
  * 左の矢印をタップ・クリックすると値が下がり、右の矢印で上がります。
@@ -36,11 +68,21 @@
  *
  * 音量は 0% または 100% で止まります。ON/OFF の項目は左で OFF、右で ON に
  * なります。これ以上増減できない方向の矢印は半透明になります。
+ *
+ * 「決定時の動作」（OkAction）で、矢印以外の部分のタップや決定キーの動作を
+ * 選べます。
+ * - 上限で止める（stopAtLimit、既定）では、音量が上がり、100% で止まります。
+ *   ON/OFF の項目は切り替わります。
+ * - ループする（loop）では、ツクール標準どおり、音量は 100% の次に 0% に
+ *   戻り、ON/OFF の項目は切り替わります。
+ * - 何もしない（none）では、音量と ON/OFF の値をそのままにします。
+ * 値の種類を判定できない項目では、元の決定処理が実行されます。
  */
 
 (() => {
   'use strict';
 
+  const okAction = PluginManager.parameters('HTN_OptionArrows').OkAction ?? 'stopAtLimit';
   const arrowWidth = 40;
   const pressedArrows = new WeakMap();
 
@@ -235,7 +277,7 @@
     }
 
     const press = pressedArrows.get(this);
-    if (press === undefined || TouchInput.isCancelled()) {
+    if (press === undefined || (TouchInput.isCancelled() && TouchInput.isClicked() === false)) {
 
       _Window_Options_processTouch.call(this);
 
@@ -268,11 +310,35 @@
    */
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
-    if (pressedArrows.has(this) === false) {
-
-      _Window_Options_onTouchScrollStart.call(this);
-
+    if (pressedArrows.has(this)) {
+      return;
     }
+
+    _Window_Options_onTouchScrollStart.call(this);
+  };
+
+  /**
+   * 矢印以外の行タップと決定キーを設定に応じて処理する
+   *
+   * @returns {void}
+   */
+  const _Window_Options_processOk = Window_Options.prototype.processOk;
+  Window_Options.prototype.processOk = function() {
+    const symbol = this.currentSymbol();
+    if (symbol !== null && okAction !== 'loop') {
+      const type = optionType(this, symbol, this.getConfigValue(symbol));
+      if (okAction === 'none' && type !== null) {
+        return;
+      }
+
+      if (type === 'volume') {
+        this.changeVolume(symbol, true, false);
+
+        return;
+      }
+    }
+
+    _Window_Options_processOk.call(this);
   };
 
   /**
