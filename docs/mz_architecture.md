@@ -389,6 +389,21 @@ Window_Selectable.update()
 行を選択した押下は、タッチスクロールの開始判定にも届く。  
 行に独自の操作を追加する場合は、`processTouch()` でその押下を記録し、後から呼ばれる `processTouchScroll()` で参照できる。
 
+### 項目の矩形とタッチの当たり判定
+
+`Window_Selectable.itemRect(index)` は、行と列の間隔を除いた項目全体の矩形を返す。幅と高さは `itemWidth()` と `itemHeight()` からそれぞれ `colSpacing()` と `rowSpacing()` を引いて求める。  
+左上の座標は列・行の位置に間隔の半分を足し、`scrollBaseX()` / `scrollBaseY()` を引いて求める。  
+`itemRectWithPadding(index)` は `x` に `itemPadding()` を足し、幅からその 2 倍を引く。`itemLineRect(index)` はさらに、`y` に `(rect.height - this.lineHeight()) / 2` を足し、高さを `lineHeight()` にそろえる。
+
+```
+itemRect(index)                   項目全体
+  └── itemRectWithPadding(index)  左右に itemPadding() 分の余白
+        └── itemLineRect(index)   上下の中央に lineHeight() 分の高さ
+```
+
+`hitTest(x, y)` はウィンドウの内側の座標を項目と同じ座標系に変換し、表示範囲内の項目について `itemRect(index)` で当たり判定をおこなう。  
+標準の `Window_Options.drawItem()` のようにテキスト描画に `itemLineRect(index)` を使い、同じ矩形を独自の操作範囲に使う場合、左右の `itemPadding()` はその範囲の外にある。標準の行の当たり判定にはこの余白も含まれる。
+
 
 ## メニュー系シーンの生成順と戻るボタンの位置
 

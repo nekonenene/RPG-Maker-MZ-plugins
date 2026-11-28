@@ -25,9 +25,10 @@
 | [ダメージ音のカスタマイズは SoundManager フックでおこなう](#ダメージ音のカスタマイズは-SoundManager-フックでおこなう) | ダメージ音, SE, SoundManager, performDamage |
 | [押下中の `TouchInput` 座標は移動量が 10 px を超えるまで追従しない](#押下中の-touchinput-座標は移動量が-10-px-を超えるまで追従しない) | TouchInput, moveThreshold, 座標, 当たり判定 |
 | [`TouchInput.isRepeated()` は押した最初のフレームも真になる](#touchinputisrepeated-は押した最初のフレームも真になる) | TouchInput, isTriggered, isRepeated, 長押し |
-| [2 本指タップでは押下とキャンセルが同じフレームに入ることがある](#2-本指タップでは押下とキャンセルが同じフレームに入ることがある) | TouchInput, isTriggered, isCancelled, マルチタッチ |
+| [2 本指タップのキャンセルは押下より後のフレームにも届く](#2-本指タップのキャンセルは押下より後のフレームにも届く) | TouchInput, isTriggered, isCancelled, マルチタッチ, 設定値の復元 |
 | [`Window_Options` の左右キーと決定は音量以外の項目に真偽値を書き込む](#window_options-の左右キーと決定は音量以外の項目に真偽値を書き込む) | Window_Options, ConfigManager, 設定値, 音量 |
 | [戻るボタンとウィンドウのクリックは反映されるタイミングがずれる](#戻るボタンとウィンドウのクリックは反映されるタイミングがずれる) | Sprite_Button, Input, TouchInput, virtualClick, isClicked, タッチ UI |
+| [複数フレームにまたがる操作ではコマンドのシンボルを保持する](#複数フレームにまたがる操作ではコマンドのシンボルを保持する) | Window_Command, refresh, commandSymbol, findSymbol, 行番号 |
 
 ---
 
@@ -459,13 +460,16 @@ if (TouchInput.isTriggered()) {
 
 ---
 
-## 2 本指タップでは押下とキャンセルが同じフレームに入ることがある
+## 2 本指タップのキャンセルは押下より後のフレームにも届く
 
 スマートフォンの 2 本指タップはキャンセル入力になる。`TouchInput._onTouchStart` は、キャンバス内で始まったタッチを処理するとき、`event.touches.length` が 1 なら `_onTrigger`、2 以上なら `_onCancel` を呼ぶ。  
 1 本目と 2 本目が別々のイベントとして同じ `TouchInput.update()` までに届くと、押下とキャンセルの両方のフラグがそのフレームで真になる。
 
-押下で設定値を変えると、同じフレームのキャンセルで画面が閉じ、変更だけが残ることがある。  
-`TouchInput.isCancelled()` が真のフレームでは、独自の押下処理を始めず、ウィンドウのキャンセル処理に任せる。
+`TouchInput.isCancelled()` が真のフレームでは、独自の押下処理を始めず、ウィンドウのキャンセル処理に任せる。  
+2 本目が後のフレームに届くと、最初のフレームでは `isCancelled()` が偽なので、独自の押下処理が先に実行される。その処理で設定値を変えていると、後からキャンセルで画面が閉じたときに変更だけが残ることがある。
+
+押した瞬間に値を変える場合は、最初の変更の前に元の値を記録する。押下中にキャンセルが届いたら、その値に戻してから標準のキャンセル処理に渡す。  
+標準のオプション画面では、画面を閉じるときに `Scene_Options.terminate()` が `ConfigManager.save()` を呼ぶ。標準のキャンセル処理に渡す前に設定値を戻しておけば、保存データには戻した値が入る。
 
 ---
 
@@ -488,3 +492,14 @@ if (TouchInput.isTriggered()) {
 
 戻るボタンとウィンドウの項目が重なっていると、見た目ではボタンが手前にあっても、同じタップで両方が反応しうる。たとえば、選択中のオプション項目と重なっている場合、その項目への決定で設定値が変わったあとに、戻る操作が反映されることがある。  
 ウィンドウの位置や大きさを変える場合は、戻るボタンと重ならないように配置する。
+
+---
+
+## 複数フレームにまたがる操作ではコマンドのシンボルを保持する
+
+`Window_Command.refresh()` は `clearCommandList()` でコマンド一覧を空にし、`makeCommandList()` で作り直す。  
+押下から解放までの間などに他のプラグインが `refresh()` を呼び、項目の並びや数が変わると、押下時に記録した行番号が別の項目を指したり、範囲外になったりする。  
+`commandSymbol(index)` は `this._list[index].symbol` を直接読むため、範囲外の行番号を渡すと `TypeError` になる。
+
+操作の開始時に対象のシンボルを記録し、値の読み書きはそのシンボルでおこなう。たとえば `Window_Options` の `getConfigValue(symbol)` と `setConfigValue(symbol, value)` は、シンボルを `ConfigManager` のキーとして使う。  
+再描画などで行番号が必要になったら `findSymbol(symbol)` で現在の一覧から引き直す。`findSymbol()` は最初に一致する行番号を返す。戻り値が `-1` の場合は項目が見つからなかったため、再描画などの処理を省く。
