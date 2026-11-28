@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the selected row outside the arrows’ tap and click areas.
+ * @desc For volume and ON/OFF options, sets the action when you press OK or tap or click the name of the selected option.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -32,21 +32,20 @@
  * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
  * options. Other options use their original display and controls.
  *
- * Tap or click the left arrow to decrease the value by one step or the right
- * arrow to increase it by one step. You can also tap or click the area around
- * each arrow. Tapping or clicking an arrow also selects its option. Volume
- * stops at 0% or 100% when using the arrows. For ON/OFF options, the left arrow
- * sets OFF and the right arrow sets ON. When the value reaches its limit in
- * one direction, the corresponding arrow dims and leaves the value unchanged
- * when pressed.
+ * Tap or click the left half of the value area (the left arrow side) to
+ * decrease the value by one step, or the right half (the right arrow side)
+ * to increase it by one step. This also selects the option if needed.
+ * Volume stops at 0% or 100%. For ON/OFF options, the left side sets OFF and
+ * the right side sets ON. When the value reaches its limit in one direction,
+ * the corresponding arrow dims and pressing that side leaves the value
+ * unchanged.
  *
- * Hold down an arrow to repeat the change. If your finger or pointer leaves
- * that arrow’s tap and click area, the changes stop until you press an arrow
- * again.
+ * Hold down either side of the value area to repeat the change. If your finger
+ * or pointer leaves the side where you started, the changes stop until you
+ * press the value area again.
  *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press OK or tap or click the selected row outside the arrows’
- * tap and click areas.
+ * when you press OK or tap or click the name of the selected option.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -63,7 +62,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で矢印の操作範囲の外をタップ・クリックしたときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押したときや、選択中の行で項目名をタップ・クリックしたときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -77,19 +76,20 @@
  * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
  * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
- * ◀ をタップ・クリックすると値が 1 段階下がり、▶ で 1 段階上がります。
- * 矢印の周りを押しても同じように操作できます。
- * 選択していない項目も、矢印を 1 回押すだけで選べます。
- * 矢印で音量を下げると 0%、上げると 100% で止まります。
- * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
- * これ以上増減できない方向の矢印は半透明になり、押しても値は変わりません。
+ * 値の欄の左半分（◀ 側）をタップ・クリックすると値が 1 段階下がり、
+ * 右半分（▶ 側）で 1 段階上がります。
+ * 選択していない項目も、値の欄を 1 回押すと選択と値の変更ができます。
+ * 音量は下げると 0%、上げると 100% で止まります。
+ * ON/OFF の項目は左側で OFF、右側で ON になります。
+ * これ以上増減できない方向の矢印は半透明になり、その側を押しても
+ * 値は変わりません。
  *
- * 矢印を長押しすると、値を繰り返し増減できます。
- * 指やポインターが、押し始めた矢印の操作範囲から外れると、押し直すまで
+ * 値の欄を長押しすると、値を繰り返し増減できます。
+ * 指やポインターが押し始めた側の範囲から外れると、押し直すまで
  * 繰り返しが止まります。
  *
  * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
- * 矢印の操作範囲の外をタップ・クリックしたときの動作を
+ * 項目名をタップ・クリックしたときの動作を
  * 「決定時の動作」（OkAction）で選べます。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
@@ -142,17 +142,18 @@
   };
 
   /**
-   * 値と左右の矢印を含む領域の左右端を求める
+   * 矢印を含む値欄の描画範囲と、左右の操作を分ける中央位置を求める
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Rectangle} rect 項目の文字描画領域
-   * @returns {{statusLeft: number, statusRight: number}} 左矢印領域の左端と右矢印領域の右端
+   * @returns {{statusLeft: number, statusRight: number, statusCenter: number}} 描画範囲の左端、右端、中央
    */
   function statusAreaBounds(window, rect) {
     const statusRight = rect.x + rect.width;
     const statusLeft = statusRight - window.statusWidth() - arrowAreaWidth * 2;
+    const statusCenter = (statusLeft + statusRight) / 2;
 
-    return { statusLeft, statusRight };
+    return { statusLeft, statusRight, statusCenter };
   }
 
   /**
@@ -257,7 +258,7 @@
   };
 
   /**
-   * 入力位置が左右の矢印の判定領域に入っているか調べる
+   * 値欄の左端から行の右端までを、値の中央で左右の操作範囲に分ける
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
@@ -279,22 +280,19 @@
 
     const x = window.origin.x + localPos.x - window.padding;
     const rect = window.itemLineRect(index);
-    const { statusLeft, statusRight } = statusAreaBounds(window, rect);
+    const { statusLeft, statusCenter } = statusAreaBounds(window, rect);
 
-    if (x >= statusLeft && x < statusLeft + arrowAreaWidth) {
-      return { index, direction: -1 };
+    if (x < statusLeft) {
+      return null;
     }
 
-    if (x >= statusRight - arrowAreaWidth && x < statusRight) {
-      return { index, direction: 1 };
-    }
-
-    return null;
+    // hitTest は itemRect で判定するため、右側は描画範囲の外の余白も含む
+    return { index, direction: x < statusCenter ? -1 : 1 };
   }
 
   /**
    * 選択中の項目を矢印の向きに 1 段階変更する
-   * 押した矢印の行が選択済みであることを前提とする
+   * 押した行が選択済みであることを前提とする
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {{index: number, direction: number}} arrow 行と向き
@@ -323,7 +321,7 @@
   }
 
   /**
-   * 押し始めた矢印の行を選択し、値を変更する
+   * 値欄を押した行を選択し、値を変更する
    *
    * @param {Window_Options} window オプションウィンドウ
    * @returns {void}
@@ -353,7 +351,8 @@
   }
 
   /**
-   * 矢印の押下から解放までタップ・クリックによる決定を抑え、長押しで値を繰り返し変更する
+   * 値欄の押下から解放までタップ・クリックによる決定を抑える
+   * 同じ行の押し始めた側で長押しが続く間は、値を繰り返し変更する
    *
    * @returns {void}
    */
@@ -374,7 +373,7 @@
       return;
     }
 
-    // 矢印から外れた後も、解放時の決定を防ぐため押下状態を保持する
+    // 押し始めた側の範囲から外れた後も、解放時の決定を防ぐため押下状態を保持する
     if (TouchInput.isPressed() === false) {
       arrowPressByWindow.delete(this);
 
@@ -387,8 +386,8 @@
 
     const arrow = touchedArrow(this, touchPosition);
     const isPressRowSelected = this.index() === press.index;
-    const isPointerOnPressedArrow = arrow !== null && arrow.index === press.index && arrow.direction === press.direction;
-    if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedArrow === false) {
+    const isPointerOnPressedSide = arrow !== null && arrow.index === press.index && arrow.direction === press.direction;
+    if (this.isOpenAndActive() === false || isPressRowSelected === false || isPointerOnPressedSide === false) {
       press.canRepeat = false;
 
       return;
@@ -401,7 +400,7 @@
   };
 
   /**
-   * 矢印を押し始めたときはタッチスクロールを始めない
+   * 値欄を押し始めたときはタッチスクロールを始めない
    * 標準の更新順では processTouch がタッチスクロール処理より先に実行されるため、
    * そこで記録した押下状態を使う
    *
@@ -410,7 +409,7 @@
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
     if (arrowPressByWindow.has(this)) {
-      // 慣性スクロールで押した矢印がずれないよう、標準の押下時と同じく加速度を止める
+      // 慣性スクロールで押した行がずれないよう、標準の押下時と同じく加速度を止める
       this.setScrollAccel(0, 0);
 
       return;
@@ -420,7 +419,7 @@
   };
 
   /**
-   * 決定キーを押したときや、選択中の行で矢印の操作範囲の外をタップ・クリックしたときの動作を切り替える
+   * 決定キーを押したときや、選択中の行で項目名をタップ・クリックしたときの動作を切り替える
    *
    * @returns {void}
    */
