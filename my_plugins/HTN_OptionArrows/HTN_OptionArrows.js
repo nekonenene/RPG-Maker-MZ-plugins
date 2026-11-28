@@ -317,6 +317,17 @@
   }
 
   /**
+   * タッチ位置にクリック可能な戻るボタンがあるかを調べる
+   *
+   * @returns {boolean} 戻るボタンがタッチ位置にあるか
+   */
+  function isCancelButtonTouched() {
+    const cancelButton = SceneManager._scene?._cancelButton;
+
+    return cancelButton != null && cancelButton.isClickEnabled() && cancelButton.isBeingTouched();
+  }
+
+  /**
    * 押し始めた矢印の行を選択し、値を変更する
    *
    * @param {Window_Options} window オプションウィンドウ
@@ -325,6 +336,11 @@
   function beginArrowPress(window) {
     arrowPressByWindow.delete(window);
     if (window.isOpenAndActive() === false) {
+      return;
+    }
+
+    // 矢印と重なる位置では、設定を変更せずに戻るボタンへタッチを譲る
+    if (isCancelButtonTouched()) {
       return;
     }
 
@@ -387,6 +403,21 @@
     if (TouchInput.isTriggered() === false && TouchInput.isRepeated()) {
       changeByArrow(this, press);
     }
+  };
+
+  /**
+   * 戻るボタンのクリックでオプション項目も決定するのを防ぐ
+   *
+   * @returns {boolean} タップ・クリックによる項目の決定を許可するか
+   */
+  const _Window_Options_isTouchOkEnabled = Window_Options.prototype.isTouchOkEnabled;
+  Window_Options.prototype.isTouchOkEnabled = function() {
+    // 戻る操作が処理されるのは解放フレームの次の入力更新
+    if (isCancelButtonTouched()) {
+      return false;
+    }
+
+    return _Window_Options_isTouchOkEnabled.call(this);
   };
 
   /**
