@@ -6,17 +6,19 @@
 // This software is released under the MIT License.
 // https://opensource.org/license/mit
 //
+// 2026/11/28 v1.0.0 First release
+//
 // --------------------------------------------------------------------------
 
 /*:
  * @target MZ
- * @plugindesc Adds touch and mouse arrows to the options screen (v1.0.0)
+ * @plugindesc Adds tappable and clickable arrows to change values on the options screen (v1.0.0)
  * @author hatonekoe - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
  * @param OkAction
  * @text OK action
- * @desc What happens when you tap outside the arrows on a row or press the OK key.
+ * @desc Action when tapping or clicking an option row outside its arrows, or pressing the OK key.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -27,31 +29,38 @@
  * @value none
  *
  * @help
- * Enable this plugin in the Plugin Manager to add arrows to the options screen.
- * Tap or click the left arrow to decrease the value and the right arrow to
- * increase it. Hold down an arrow to repeat the change.
+ * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
+ * options. Other options use their original display and controls.
  *
- * Volume stops at 0% or 100%. For switches, left sets OFF and right sets ON.
- * An arrow becomes dim when the value reaches its limit in that direction.
+ * Tap or click the left arrow to decrease the value by one step or the right
+ * arrow to increase it by one step. A single tap or click also selects the row
+ * if needed. Volume stops at 0% or 100% when using the arrows. For ON/OFF
+ * options, the left arrow sets OFF and the right arrow sets ON. An arrow dims
+ * when the value reaches its limit in that direction.
  *
- * OkAction controls row taps outside the arrows and the OK key.
- * - Stop at the limit (stopAtLimit, default): raises volume up to 100%.
+ * Hold down an arrow to repeat the change. If your finger or pointer moves
+ * off that arrow, the changes stop until you press an arrow again.
+ *
+ * Use OK action (OkAction) to choose what happens when you tap or click an
+ * option row outside its arrows, or press the OK key.
+ * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
+ *   100%. ON/OFF options toggle.
+ * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
+ *   volume by one step would take it above 100%, it wraps to 0%.
  *   ON/OFF options toggle.
- * - Loop (loop): uses the default RPG Maker MZ behavior. Volume wraps to 0%
- *   after 100% and ON/OFF options toggle.
  * - Do nothing (none): keeps the current volume or ON/OFF value.
  * Options with unrecognized value types use their original OK behavior.
  */
 
 /*:ja
  * @target MZ
- * @plugindesc オプション画面の値をタップやクリックで増減できる矢印を追加します (v1.0.0)
+ * @plugindesc オプション画面に、タップ・クリックで値を増減できる矢印を追加します (v1.0.0)
  * @author ハトネコエ - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 矢印以外の部分をタップしたときや、決定キーを押したときの動作
+ * @desc 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -62,21 +71,26 @@
  * @value none
  *
  * @help
- * プラグイン管理で有効にすると、オプション画面に矢印が表示されます。
- * 左の矢印をタップ・クリックすると値が下がり、右の矢印で上がります。
- * 矢印を押し続けると、連続して増減できます。
+ * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
+ * 矢印が付きます。値の種類を判定できない項目は元の表示と操作を使います。
  *
- * 音量は 0% または 100% で止まります。ON/OFF の項目は左で OFF、右で ON に
- * なります。これ以上増減できない方向の矢印は半透明になります。
+ * ◀ をタップ・クリックすると値が 1 段階下がり、▶ で 1 段階上がります。
+ * 別の行の矢印も、1 回の操作で行の選択と値の変更ができます。
+ * 矢印で音量を下げると 0%、上げると 100% で止まります。
+ * ON/OFF の項目は ◀ で OFF、▶ で ON になります。
+ * これ以上増減できない方向の矢印は半透明になります。
  *
- * 「決定時の動作」（OkAction）で、矢印以外の部分のタップや決定キーの動作を
- * 選べます。
- * - 上限で止める（stopAtLimit、既定）では、音量が上がり、100% で止まります。
- *   ON/OFF の項目は切り替わります。
- * - ループする（loop）では、ツクール標準どおり、音量は 100% の次に 0% に
- *   戻り、ON/OFF の項目は切り替わります。
+ * 矢印を長押しすると、値を繰り返し増減できます。押し始めた矢印から指や
+ * ポインターが外れると、押し直すまで繰り返しが止まります。
+ *
+ * 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの
+ * 動作を「決定時の動作」（OkAction）で選べます。
+ * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
+ *   止まります。ON/OFF の項目は切り替わります。
+ * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
+ *   100% を超える場合は 0% に戻ります。ON/OFF の項目は切り替わります。
  * - 何もしない（none）では、音量と ON/OFF の値をそのままにします。
- * 値の種類を判定できない項目では、元の決定処理が実行されます。
+ * 値の種類を判定できない項目は、元の決定処理を使います。
  */
 
 (() => {
@@ -238,7 +252,7 @@
   };
 
   /**
-   * 入力位置にある矢印を探す
+   * 入力位置が左右の矢印の判定領域に入っているか調べる
    *
    * @param {Window_Options} window オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
@@ -328,7 +342,7 @@
   }
 
   /**
-   * 矢印を離すまで行の決定を抑え、同じ矢印上で長押しを処理する
+   * 矢印の押下から解放までタップ・クリックによる決定を抑え、長押しで値を繰り返し変更する
    *
    * @returns {void}
    */
@@ -388,7 +402,7 @@
   };
 
   /**
-   * 矢印以外の行タップと決定キーを設定に応じて処理する
+   * 項目内の矢印以外をタップ・クリックしたときと、決定キーを押したときの動作を切り替える
    *
    * @returns {void}
    */
@@ -415,7 +429,7 @@
   };
 
   /**
-   * 項目名の幅を確保するため、矢印 2 つ分だけウィンドウの左右を広げる
+   * 項目名の幅を確保するため、画面に収まる範囲でウィンドウを左右に矢印 1 つ分ずつ広げる
    *
    * @returns {Rectangle} 幅と横位置を調整した矩形
    */
