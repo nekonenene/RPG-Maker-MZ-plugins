@@ -18,7 +18,7 @@
  *
  * @param OkAction
  * @text OK action
- * @desc For volume and ON/OFF options, sets what happens when you press OK or tap or click the selected row to the left of its value area.
+ * @desc For volume and ON/OFF options, sets what happens when you press the OK key.
  * @type select
  * @default stopAtLimit
  * @option Stop at the limit
@@ -47,9 +47,12 @@
  * another finger. This restores the value you started with and closes the
  * options screen.
  *
+ * For volume and ON/OFF options, tapping or clicking the name area only
+ * selects the option and leaves its value unchanged. The name area is the
+ * part of the row to the left of the value area.
+ *
  * For volume and ON/OFF options, OK action (OkAction) controls what happens
- * when you press OK or tap or click the name area of the selected row.
- * The name area is the part of the row to the left of the value area.
+ * when you press the OK key.
  * - Stop at the limit (stopAtLimit, default): raises volume by one step up to
  *   100%. ON/OFF options toggle.
  * - Loop (loop): uses the default RPG Maker MZ behavior. If increasing the
@@ -66,7 +69,7 @@
  *
  * @param OkAction
  * @text 決定時の動作
- * @desc 音量と ON/OFF の項目で、決定キーを押すか、選択中の行の値の欄より左をタップ・クリックしたときの動作
+ * @desc 音量と ON/OFF の項目で、決定キーを押したときの動作
  * @type select
  * @default stopAtLimit
  * @option 上限で止める
@@ -95,10 +98,12 @@
  * 値の欄を押したまま、もう 1 本の指で画面をタップすると、
  * 押す前の値に戻り、オプション画面が閉じます。
  *
- * 音量と ON/OFF の項目では、決定キーを押したときや、選択中の行で
- * 項目名の欄をタップ・クリックしたときの動作を
- * 「決定時の動作」（OkAction）で選べます。
+ * 音量と ON/OFF の項目では、項目名の欄をタップ・クリックしても
+ * 項目が選択されるだけで、値は変わりません。
  * 項目名の欄は、値の欄より左の部分です。
+ *
+ * 音量と ON/OFF の項目で決定キーを押したときの動作は、
+ * 「決定時の動作」（OkAction）で選べます。
  * - 上限で止める（stopAtLimit、既定）では、音量は 1 段階上がり、100% で
  *   止まります。ON/OFF の項目は切り替わります。
  * - ループする（loop）では、ツクール標準どおり、音量を 1 段階上げて
@@ -460,7 +465,24 @@
   };
 
   /**
-   * 決定キーを押したときや、選択中の行で項目名の欄をタップ・クリックしたときの動作を切り替える
+   * 音量と ON/OFF の行では、項目名の欄をタップ・クリックしても値を変えない
+   * 値を変える操作を値の欄に限り、触れた場所と結果を一致させる
+   * 値の種類を判定できない行は標準の処理に任せる
+   *
+   * @returns {void}
+   */
+  const _Window_Options_onTouchOk = Window_Options.prototype.onTouchOk;
+  Window_Options.prototype.onTouchOk = function() {
+    const symbol = this.currentSymbol();
+    if (symbol !== null && optionType(this, symbol, this.getConfigValue(symbol)) !== null) {
+      return;
+    }
+
+    _Window_Options_onTouchOk.call(this);
+  };
+
+  /**
+   * 決定キーを押したときの動作を切り替える
    *
    * @returns {void}
    */
