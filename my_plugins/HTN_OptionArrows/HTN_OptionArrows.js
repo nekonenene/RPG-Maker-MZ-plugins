@@ -18,7 +18,7 @@
  *
  * @param EdgeBehavior
  * @text Behavior at the ends
- * @desc What happens when you press an arrow toward an end the value has already reached.
+ * @desc What happens when you press the arrow on the side of the end the value has already reached.
  * @type select
  * @default stop
  * @option Stop at the end
@@ -36,12 +36,14 @@
  * If the option is not selected, it is selected and changed at the same time.
  *
  * Behavior at the ends (EdgeBehavior) controls what happens when you press
- * toward an end the value has already reached.
+ * the arrow on the side of the end the value has already reached
+ * (for example, ▶ at 100%).
  * - Stop at the end (stop, default): the value stays unchanged, and the arrow
  *   on that side dims.
  * - Loop (loop): the value moves to the other end. Pressing ▶ at 100% sets
  *   volume to 0%, and pressing ◀ at 0% sets it to 100%. ON/OFF options
- *   toggle. Repeats from holding down still stop at the end.
+ *   toggle. Holding down moves to the other end only once, when you press;
+ *   repeated changes stop at the end.
  *
  * Hold down either side of the value area to repeat the change. If your finger
  * or pointer leaves the side where you started, the changes stop until you
@@ -54,9 +56,10 @@
  * (the name area) only selects the option and leaves its value unchanged.
  *
  * Key controls are unchanged. As in the default behavior, pressing the OK key
- * on a volume option sets it to 0% when raising it would exceed 100%.
+ * on a volume option raises it by one step and sets it to 0% when it would
+ * exceed 100%. Behavior at the ends does not apply to the OK key.
  *
- * This plugin replaces how volume and ON/OFF options are drawn, so it may not
+ * This plugin replaces how volume and ON/OFF options are drawn. It may not
  * work with other plugins that change how those options are drawn.
  */
 
@@ -68,7 +71,7 @@
  *
  * @param EdgeBehavior
  * @text 両端での動作
- * @desc 値が端にあるとき、さらに同じ向きの矢印を押した場合の動作
+ * @desc 値が端にあるときに、その端の側の矢印を押した場合の動作
  * @type select
  * @default stop
  * @option 端で止める
@@ -80,32 +83,36 @@
  * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
  * 矢印が付きます。それ以外の項目は、元の表示と操作のままです。
  *
- * 値の欄（◀ 値 ▶ の部分）の左半分をタップ・クリックすると値が
- * 1 段階下がり、右半分で 1 段階上がります。
+ * 値の欄（◀ 値 ▶ の部分）の左半分をタップ・クリックすると、
+ * 値が 1 段階下がり、右半分で 1 段階上がります。
  * ON/OFF の項目は左半分で OFF、右半分で ON になります。
  * 未選択の項目でも、選択と同時に値が変わります。
  *
- * 値が端にあるとき、さらに同じ向きへ押したときの動作は
- * 「両端での動作」（EdgeBehavior）で選べます。
- * - 端で止める（stop、デフォルト）では、値は変わらず、端に達した側の
- *   矢印が半透明になります。
- * - ループする（loop）では、反対の端へ移ります。音量は 100% で ▶ を
- *   押すと 0%、0% で ◀ を押すと 100% になり、ON/OFF の項目は
- *   切り替わります。長押しの繰り返しでは端で止まります。
+ * 値が端にあるときに、その端の側の矢印（100% なら ▶）を押した場合の
+ * 動作は、「両端での動作」（EdgeBehavior）で選べます。
+ * - 端で止める（stop、デフォルト）では、値は変わらず、
+ *   端に達した側の矢印が半透明になります。
+ * - ループする（loop）では、反対の端へ移ります。
+ *   音量は 100% で ▶ を押すと 0%、0% で ◀ を押すと 100% になり、
+ *   ON/OFF の項目は切り替わります。
+ *   長押ししても、反対の端へ移るのは押したときの 1 回だけで、
+ *   繰り返しでは端で止まります。
  *
  * 値の欄を長押しすると、値を繰り返し増減できます。
- * 押し始めた側から外れると、押し直すまで止まります。
+ * 押したまま指やマウスカーソルが押し始めた側から外れると、
+ * 押し直すまで増減が止まります。
  * 値の欄を押したまま 2 本目の指でタップする（標準のキャンセル操作）と、
- * 押す前の値に戻ってから画面が閉じます。
+ * 押す前の値に戻ってからオプション画面が閉じます。
  *
  * 音量と ON/OFF の項目では、値の欄より左（項目名の部分）を
  * タップ・クリックしても、選択されるだけで値は変わりません。
  *
- * キー操作は変わりません。決定キーでは標準どおり、音量を上げて
- * 100% を超える場合は 0% に戻ります。
+ * キー操作は変わりません。決定キーを押すと標準どおり音量が 1 段階上がり、
+ * 100% を超える場合は 0% になります。
+ * 「両端での動作」は決定キーには効きません。
  *
- * 音量と ON/OFF の項目の描画を置き換えるため、これらの項目の描画を
- * 変える他のプラグインとは併用できない場合があります。
+ * このプラグインは音量と ON/OFF の項目の描画を置き換えます。
+ * 同じ項目の描画を変える他のプラグインとは、併用できない場合があります。
  */
 
 (() => {
@@ -170,15 +177,16 @@
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {*} symbol 項目のシンボル
-   * @param {*} value 現在の値
    * @returns {?('volume'|'boolean')} 値の種類。判定できなければ null
    */
-  function optionType(optionsWindow, symbol, value) {
-    // 他のプラグインが見出しなどの行をシンボルなしで追加していても例外にしない
+  function optionType(optionsWindow, symbol) {
+    // 他のプラグインが見出しなどの行をシンボルなしで追加していても、
+    // 他のプラグインが拡張した getConfigValue などで例外にならないよう先に除く
     if (typeof symbol !== 'string') {
       return null;
     }
 
+    const value = optionsWindow.getConfigValue(symbol);
     if (optionsWindow.isVolumeSymbol(symbol)) {
       return Number.isFinite(value) ? 'volume' : null;
     }
@@ -194,13 +202,13 @@
    * @returns {boolean} 音量か ON/OFF の項目か
    */
   function hasArrows(optionsWindow, symbol) {
-    return optionType(optionsWindow, symbol, optionsWindow.getConfigValue(symbol)) !== null;
+    return optionType(optionsWindow, symbol) !== null;
   }
 
   /**
    * 値が矢印の示す方向の端に達しているかを判定する
    *
-   * @param {?string} type 値の種類
+   * @param {string} type 値の種類
    * @param {*} value 現在の値
    * @param {number} direction 左は -1、右は 1
    * @returns {boolean} 端に達しているか
@@ -270,8 +278,7 @@
   const _Window_Options_drawItem = Window_Options.prototype.drawItem;
   Window_Options.prototype.drawItem = function(index) {
     const symbol = this.commandSymbol(index);
-    const value = this.getConfigValue(symbol);
-    const type = optionType(this, symbol, value);
+    const type = optionType(this, symbol);
 
     if (type === null) {
 
@@ -280,6 +287,7 @@
       return;
     }
 
+    const value = this.getConfigValue(symbol);
     const rect = this.itemLineRect(index);
     const { valueAreaLeft, valueAreaRight } = valueAreaBounds(this, rect);
     const valueTextLeft = valueAreaLeft + arrowAreaWidth;
@@ -338,12 +346,13 @@
 
   /**
    * 押し始めた項目が同じ行で選択中のときだけ、押した側へ値を 1 段階変える
-   * 押した側の端にあるときは止めるか、canWrap と EdgeBehavior がそろえば反対の端へ移す
+   * 押した側の端にあるときは、canWrap が true で EdgeBehavior が loop なら反対の端へ移し、
+   * それ以外は値を変えない
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {{index: number, direction: number, symbol: string}} hit 行、向き、項目のシンボル
    * @param {boolean} canWrap 反対の端へ移ってよいか
-   * @returns {void}
+   * @returns {boolean} 反対の端へ移したか
    */
   function changeByValueSide(optionsWindow, hit, canWrap) {
     const { index, direction, symbol } = hit;
@@ -351,22 +360,24 @@
     // cursorLeft と cursorRight は選択中の行の値を変えるため、行番号とシンボルの両方を照合する
     const isPressedOptionSelected = optionsWindow.index() === index && optionsWindow.currentSymbol() === symbol;
     if (isPressedOptionSelected === false || optionsWindow.isCommandEnabled(index) === false) {
-      return;
+      return false;
+    }
+
+    const type = optionType(optionsWindow, symbol);
+
+    if (type === null) {
+      return false;
     }
 
     const value = optionsWindow.getConfigValue(symbol);
-    const type = optionType(optionsWindow, symbol, value);
-
-    if (type === null) {
-      return;
-    }
 
     if (isAtEdge(type, value, direction)) {
-      if (canWrap && stopsAtEdge === false) {
+      const wraps = canWrap && stopsAtEdge === false;
+      if (wraps) {
         optionsWindow.changeValue(symbol, wrappedValue(type, direction));
       }
 
-      return;
+      return wraps;
     }
 
     // 増減の幅などを変える他のプラグインの拡張を引き継ぐため、標準の左右キーの処理を使う
@@ -375,6 +386,8 @@
     } else {
       optionsWindow.cursorRight();
     }
+
+    return false;
   }
 
   /**
@@ -387,31 +400,34 @@
   function beginValuePress(optionsWindow) {
     valuePressByWindow.delete(optionsWindow);
 
-    // 2 本指操作で押下とキャンセルが同じフレームに入ったときは値を変えない
-    if (TouchInput.isCancelled()) {
-      return;
-    }
-
     const hit = touchedValueSide(optionsWindow, touchStartPosition);
     if (hit === null) {
       return;
     }
 
+    // 標準のタッチ選択と同じく、カーソルを動かせないときは別の行を選ばない
     const isRowChanged = optionsWindow.index() !== hit.index;
     if (isRowChanged && optionsWindow.isCursorMovable() === false) {
       return;
     }
 
     const valueBeforePress = optionsWindow.getConfigValue(hit.symbol);
-    valuePressByWindow.set(optionsWindow, { ...hit, valueBeforePress, canRepeat: true });
+    const press = { ...hit, valueBeforePress, canRepeat: true };
+    valuePressByWindow.set(optionsWindow, press);
     if (isRowChanged) {
       optionsWindow.select(hit.index);
     }
 
     const canWrap = true;
-    changeByValueSide(optionsWindow, hit, canWrap);
+    const wrapped = changeByValueSide(optionsWindow, hit, canWrap);
 
-    // 値が変わらなくても、標準のタッチ選択と同じく行が変わればカーソル音を鳴らす
+    // 反対の端へ移った値が、長押しの繰り返しで同じ向きへ進まないようにする
+    if (wrapped) {
+      press.canRepeat = false;
+    }
+
+    // 標準のタッチ選択と同じく、行が変わったらカーソル音を鳴らす
+    // 値が変わったときは changeValue が鳴らすため、二重に鳴らさない
     if (isRowChanged && optionsWindow.getConfigValue(hit.symbol) === valueBeforePress) {
       optionsWindow.playCursorSound();
     }
@@ -422,7 +438,7 @@
    * 一度外れたら、押し直すまで繰り返さない
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
-   * @param {{index: number, direction: number, symbol: string, canRepeat: boolean}} press 押下状態
+   * @param {{index: number, direction: number, symbol: string, valueBeforePress: *, canRepeat: boolean}} press 押下状態
    * @returns {void}
    */
   function repeatValuePress(optionsWindow, press) {
@@ -430,10 +446,12 @@
       return;
     }
 
+    // キー操作などで選択が移ったときも繰り返しをやめる
+    const isPressedRowSelected = optionsWindow.index() === press.index;
     const hit = touchedValueSide(optionsWindow, touchPosition);
     const isOnPressedSide =
       hit !== null && hit.index === press.index && hit.direction === press.direction && hit.symbol === press.symbol;
-    if (optionsWindow.index() !== press.index || isOnPressedSide === false) {
+    if (isPressedRowSelected === false || isOnPressedSide === false) {
       // 押下状態は解放まで残し、標準処理によるタッチ選択を抑える
       press.canRepeat = false;
 
@@ -491,10 +509,12 @@
       return;
     }
 
-    // 標準処理はクリックとキャンセルが重なるとクリックを優先するため、キャンセルとして扱われるときだけ値を戻す
-    const isTouchCancelWithoutClick = TouchInput.isCancelled() && TouchInput.isClicked() === false;
-    if (isTouchCancelWithoutClick) {
-      cancelValuePress(this);
+    // キャンセルのフレームでは押下を始めない。2 本指で押下とキャンセルが同じフレームに入ったときも値を変えない
+    if (TouchInput.isCancelled()) {
+      // 標準処理はクリックとキャンセルが重なるとクリックを優先するため、キャンセルとして扱われるときだけ値を戻す
+      if (TouchInput.isClicked() === false) {
+        cancelValuePress(this);
+      }
     } else if (TouchInput.isTriggered()) {
       beginValuePress(this);
     }
@@ -507,7 +527,7 @@
       return;
     }
 
-    // 解放したフレームも標準処理を呼ばず、クリックによる選択と重ならないようにする
+    // 解放したフレームも標準処理を呼ばず、クリックによる決定やホバーによる選択と重ならないようにする
     if (TouchInput.isPressed() === false) {
       valuePressByWindow.delete(this);
 
@@ -538,7 +558,7 @@
 
   /**
    * 音量と ON/OFF の行では、タッチによる決定をおこなわない
-   * 値の欄の操作は processTouch で扱うため、項目名の欄をタップしても値が変わらないようにする
+   * 値の欄の操作は processTouch で扱うため、項目名の部分をタップしても値が変わらないようにする
    * 種類を判定できない行は標準の処理に任せる
    *
    * @returns {void}
@@ -554,7 +574,7 @@
 
   /**
    * 項目名の幅を確保するため、ウィンドウ幅に矢印 2 つ分を足す
-   * UI エリアの幅を上限とし、横方向の中心を保ったまま UI エリアに収める
+   * UI エリアの幅を上限に中心をそろえて広げ、UI エリアからはみ出す分は内側へ寄せる
    * 広げられない場合や、広げると戻るボタンと重なる場合は元の矩形を使う
    *
    * @returns {Rectangle} 幅と横位置を調整した矩形
