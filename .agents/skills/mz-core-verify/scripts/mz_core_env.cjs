@@ -9,7 +9,7 @@
 // --------------------------------------------------------------------------
 //
 // RPGツクールMZ のコアスクリプトからクラスを切り出し、Node.js の vm 上でプラグインと一緒に動かす
-// 使い方は同じディレクトリの ../SKILL.md を参照
+// 使い方は ../SKILL.md を参照
 //
 // node mz_core_env.cjs list [core|managers|objects|scenes|sprites|windows]
 //   切り出せるクラス名を一覧表示する
@@ -25,11 +25,26 @@ const CORE_FILES = ['core', 'managers', 'objects', 'scenes', 'sprites', 'windows
 const SECTION_SEPARATOR = /^\/\/-{20,}$/;
 const DEFINITION_PATTERN = /^function ([A-Za-z_$][\w$]*)\s*\(/gm;
 const INHERITANCE_PATTERN = /^([A-Za-z_$][\w$]*)\.prototype = Object\.create\(([\w$.]+)\.prototype\)/gm;
+const DRAWING_PRELUDE_FILE = path.join(__dirname, 'drawing_prelude.js');
+
+// 差し替えを知らせた組み合わせ。ケースごとに環境を作り直しても 1 回だけ知らせる
+const reportedOverrides = new Set();
 
 /**
- * mz_scripts/rmmz_core.js がある階層を、このファイルの位置から上へ探す
+ * 値が指定されているか（null、undefined、空文字列でないか）
  *
- * @param {string} start 探し始めるディレクトリ
+ * @param {*} value 調べる値
+ * @returns {boolean} 指定されていれば true
+ */
+function isGiven(value) {
+  return value != null && value !== '';
+}
+
+/**
+ * mz_scripts/rmmz_core.js があるリポジトリのルートを、start から上へ探す
+ * .git がある階層（リポジトリのルート）で止める。ワークツリーがほかのリポジトリの中にあっても、外側を読まないため
+ *
+ * @param {string} [start] 探し始めるディレクトリ。既定はこのファイルの位置
  * @returns {string} リポジトリのルート
  */
 function findRoot(start = __dirname) {
@@ -40,244 +55,34 @@ function findRoot(start = __dirname) {
       return dir;
     }
 
+    if (fs.existsSync(path.join(dir, '.git'))) {
+      throw new Error(`${dir} に mz_scripts/rmmz_core.js が無い。コアスクリプトを mz_scripts/ に置くようユーザーに頼む`);
+    }
+
     const parent = path.dirname(dir);
+
     if (parent === dir) {
-      throw new Error(`mz_scripts/rmmz_core.js が ${start} より上の階層に見つからない。root を指定するか、コアスクリプトを mz_scripts/ に置く`);
+      throw new Error(`${start} とその上の階層に mz_scripts/rmmz_core.js が無い。root を指定するか、コアスクリプトを mz_scripts/ に置く`);
     }
 
     dir = parent;
   }
 }
 
-// stubDrawing で使う描画の土台の代用品。コンテキスト内で実行する
-// 大きさ、座標、開閉、カーソル位置の計算はコアの Window と同じにし、描画は Bitmap の calls に記録するだけにする
-const DRAWING_PRELUDE = `
-var PIXI = {
-  Container: function() {},
-  Point: function(x, y) {
-    this.x = x || 0;
-    this.y = y || 0;
-  },
-  Rectangle: function(x, y, width, height) {
-    this.x = x || 0;
-    this.y = y || 0;
-    this.width = width || 0;
-    this.height = height || 0;
-  },
-};
-PIXI.Point.prototype.set = function(x, y) {
-  this.x = x || 0;
-  this.y = y === undefined ? this.x : y;
-};
-PIXI.Rectangle.prototype.contains = function(x, y) {
-  return this.width > 0 && this.height > 0 &&
-    x >= this.x && x < this.x + this.width && y >= this.y && y < this.y + this.height;
-};
-
-function __mzVerifyRecorder(target) {
-  const calls = [];
-  return new Proxy(target, {
-    get(object, property) {
-      if (property === 'calls') {
-        return calls;
-      }
-      if (property in object) {
-        return object[property];
-      }
-      if (typeof property === 'symbol' || property === 'then') {
-        return undefined;
-      }
-      return (...args) => {
-        calls.push([property, ...args]);
-      };
-    },
-  });
-}
-
-function Bitmap(width, height) {
-  this.width = Math.max(width || 0, 1);
-  this.height = Math.max(height || 0, 1);
-  this.fontFace = 'sans-serif';
-  this.fontSize = 16;
-  this.fontBold = false;
-  this.fontItalic = false;
-  this.textColor = '#ffffff';
-  this.outlineColor = 'rgba(0, 0, 0, 0.5)';
-  this.outlineWidth = 3;
-  this.paintOpacity = 255;
-  this.smooth = true;
-  this.calls = [];
-  this.context = __mzVerifyRecorder({ globalAlpha: 1 });
-  this.baseTexture = __mzVerifyRecorder({});
-}
-for (const name of ['blt', 'clear', 'clearRect', 'fillRect', 'fillAll', 'gradientFillRect', 'strokeRect', 'drawCircle', 'drawText', 'resize']) {
-  Bitmap.prototype[name] = function(...args) {
-    this.calls.push([name, ...args]);
-  };
-}
-Bitmap.prototype.measureTextWidth = function(text) {
-  // 文字幅は概算。フォントによる違いは確かめられない
-  return String(text).length * this.fontSize;
-};
-Bitmap.prototype.isReady = function() {
-  return true;
-};
-Bitmap.prototype.isError = function() {
-  return false;
-};
-Bitmap.prototype.addLoadListener = function(listener) {
-  listener(this);
-};
-Bitmap.prototype.destroy = function() {};
-
-function Window() {
-  this.initialize(...arguments);
-}
-Window.prototype = Object.create(PIXI.Container.prototype);
-Window.prototype.constructor = Window;
-Window.prototype.initialize = function() {
-  this.x = 0;
-  this.y = 0;
-  this.visible = true;
-  this.children = [];
-  this._innerChildren = [];
-  this._width = 0;
-  this._height = 0;
-  this._cursorRect = new Rectangle();
-  this._openness = 255;
-  this._animationCount = 0;
-  this._padding = 12;
-  this._margin = 4;
-  this._colorTone = [0, 0, 0, 0];
-  this.windowskin = null;
-  this.contents = null;
-  this.contentsBack = null;
-  this.opacity = 255;
-  this.backOpacity = 255;
-  this.contentsOpacity = 255;
-  this.origin = new Point();
-  this.active = true;
-  this.frameVisible = true;
-  this.cursorVisible = true;
-  this.downArrowVisible = false;
-  this.upArrowVisible = false;
-  this.pause = false;
-};
-for (const name of ['width', 'height', 'padding', 'margin']) {
-  Object.defineProperty(Window.prototype, name, {
-    get: function() {
-      return this['_' + name];
-    },
-    set: function(value) {
-      this['_' + name] = value;
-    },
-    configurable: true,
-  });
-}
-Object.defineProperty(Window.prototype, 'openness', {
-  get: function() {
-    return this._openness;
-  },
-  set: function(value) {
-    this._openness = value.clamp(0, 255);
-  },
-  configurable: true,
-});
-Object.defineProperty(Window.prototype, 'innerWidth', {
-  get: function() {
-    return Math.max(0, this._width - this._padding * 2);
-  },
-  configurable: true,
-});
-Object.defineProperty(Window.prototype, 'innerHeight', {
-  get: function() {
-    return Math.max(0, this._height - this._padding * 2);
-  },
-  configurable: true,
-});
-Object.defineProperty(Window.prototype, 'innerRect', {
-  get: function() {
-    return new Rectangle(this._padding, this._padding, this.innerWidth, this.innerHeight);
-  },
-  configurable: true,
-});
-// 親（ウィンドウレイヤー）は画面の左上にあり、拡大縮小しないものとして画面座標をウィンドウ内の座標に直す
-Object.defineProperty(Window.prototype, 'worldTransform', {
-  get: function() {
-    return { applyInverse: (point) => new Point(point.x - this.x, point.y - this.y) };
-  },
-  configurable: true,
-});
-Window.prototype.update = function() {
-  if (this.active) {
-    this._animationCount++;
+/**
+ * コアスクリプトのパス
+ *
+ * @param {string} root リポジトリのルート
+ * @param {string} file core や objects など
+ * @returns {string} mz_scripts/rmmz_<file>.js のパス
+ */
+function coreFilePath(root, file) {
+  if (CORE_FILES.includes(file) === false) {
+    throw new Error(`コアスクリプトの種類 ${file} は無い。${CORE_FILES.join('、')} のどれかを指定する`);
   }
-  for (const child of this.children) {
-    if (child.update) {
-      child.update();
-    }
-  }
-};
-Window.prototype.move = function(x, y, width, height) {
-  this.x = x || 0;
-  this.y = y || 0;
-  this._width = width || 0;
-  this._height = height || 0;
-};
-Window.prototype.isOpen = function() {
-  return this._openness >= 255;
-};
-Window.prototype.isClosed = function() {
-  return this._openness <= 0;
-};
-Window.prototype.setCursorRect = function(x, y, width, height) {
-  this._cursorRect.x = Math.floor(x || 0);
-  this._cursorRect.y = Math.floor(y || 0);
-  this._cursorRect.width = Math.floor(width || 0);
-  this._cursorRect.height = Math.floor(height || 0);
-};
-Window.prototype.moveCursorBy = function(x, y) {
-  this._cursorRect.x += x;
-  this._cursorRect.y += y;
-};
-Window.prototype.moveInnerChildrenBy = function(x, y) {
-  for (const child of this._innerChildren) {
-    child.x += x;
-    child.y += y;
-  }
-};
-Window.prototype.setTone = function(r, g, b) {
-  this._colorTone = [r, g, b, 0];
-};
-Window.prototype.addChild = function(child) {
-  this.children.push(child);
-  return child;
-};
-Window.prototype.addChildToBack = Window.prototype.addChild;
-Window.prototype.addInnerChild = function(child) {
-  this._innerChildren.push(child);
-  return child;
-};
-Window.prototype.removeChild = function(child) {
-  this.children = this.children.filter((item) => item !== child);
-  return child;
-};
-Window.prototype.destroy = function() {};
-`;
 
-// stubDrawing で、ウィンドウの初期化が参照するものの既定の代用品。globals で与えたものが優先する
-const DRAWING_DEFAULT_GLOBALS = () => ({
-  $gameSystem: {
-    windowPadding: () => 12,
-    windowOpacity: () => 192,
-    windowTone: () => [0, 0, 0],
-    mainFontFace: () => 'rmmz-mainfont',
-    numberFontFace: () => 'rmmz-numberfont',
-    mainFontSize: () => 26,
-  },
-  ImageManager: stubs.recorder({ loadSystem: () => null, loadFace: () => null, loadCharacter: () => null }),
-  ColorManager: stubs.recorder(),
-});
+  return path.join(root, 'mz_scripts', `rmmz_${file}.js`);
+}
 
 const sectionCache = new Map();
 
@@ -292,41 +97,43 @@ function loadSections(root) {
     return sectionCache.get(root);
   }
 
-  const sections = new Map();
+  const sectionsByName = new Map();
 
   CORE_FILES.forEach((file, fileIndex) => {
-    const filename = path.join(root, 'mz_scripts', `rmmz_${file}.js`);
+    const filename = coreFilePath(root, file);
     const lines = fs.readFileSync(filename, 'utf8').split('\n');
-    let start = 0;
 
-    const addSection = (end) => {
+    const addSection = (start, end) => {
       const source = lines.slice(start, end).join('\n');
       const names = [...source.matchAll(DEFINITION_PATTERN)].map((match) => match[1]);
 
-      // rmmz_core.js の先頭区画は Array や Number などの標準オブジェクトへの追加
+      // クラス定義の無い区画（rmmz_core.js 先頭の標準オブジェクトへの追加など）にも名前を付け、classes で指定できるようにする
       if (names.length === 0 && /prototype\.\w+ = function/.test(source)) {
         names.push(file === 'core' ? 'JsExtensions' : `${file}#${start + 1}`);
       }
 
       const section = { file, fileIndex, filename, lineOffset: start, source, names };
+
       for (const name of names) {
-        sections.set(name, section);
+        sectionsByName.set(name, section);
       }
     };
 
+    let start = 0;
+
     lines.forEach((line, index) => {
       if (SECTION_SEPARATOR.test(line)) {
-        addSection(index);
+        addSection(start, index);
         start = index;
       }
     });
 
-    addSection(lines.length);
+    addSection(start, lines.length);
   });
 
-  sectionCache.set(root, sections);
+  sectionCache.set(root, sectionsByName);
 
-  return sections;
+  return sectionsByName;
 }
 
 /**
@@ -346,37 +153,203 @@ function toContextValue(context, value) {
 }
 
 /**
- * プラグインのソースを読む。修正前のコードなど別の版で検証するときは、次の順で読む先を差し替える
- * 1. 環境変数 MZ_VERIFY_SOURCE: そのパスのファイル（未コミットの修正前のコピーや、わざと壊したコピー）
- * 2. 引数 rev か環境変数 MZ_VERIFY_REV: そのコミットの file を git show で読む
+ * プラグインパラメータの値を、プラグイン管理から届くときと同じ文字列にする
+ * 末端の値はすべて文字列になり、構造体と配列は中身を文字列にしてから JSON 文字列にする
+ * （例 [{ volume: 90 }] → '["{\"volume\":\"90\"}"]'）
+ *
+ * @param {*} value パラメータの値
+ * @returns {string} 文字列にした値
+ */
+function toPluginParameterString(value) {
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return JSON.stringify(value.map(toPluginParameterString));
+  }
+
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value).map(([key, item]) => [key, toPluginParameterString(item)]);
+
+    return JSON.stringify(Object.fromEntries(entries));
+  }
+
+  return String(value);
+}
+
+/**
+ * コミット時点のファイルを git show で読む
+ *
+ * @param {string} root リポジトリのルート
+ * @param {string} relative リポジトリのルートからの相対パス
+ * @param {string} rev コミット
+ * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
+ */
+function readFromRevision(root, relative, rev) {
+  const object = `${rev}:${relative.split(path.sep).join('/')}`;
+
+  // rev が - で始まっても git のオプションとして扱わせない
+  const source = execFileSync('git', ['show', '--end-of-options', object], { cwd: root, encoding: 'utf8' });
+
+  return { source, filename: object };
+}
+
+/**
+ * プラグインのソースを読む。修正前のコードなど別の版で検証するときは、次の優先順で読む先を差し替える
+ * 1. 引数 rev: そのコミットの file
+ * 2. 環境変数 MZ_VERIFY_SOURCE: そのパスのファイル（未コミットの修正前のコピーや、わざと壊したコピー）
+ * 3. 環境変数 MZ_VERIFY_REV: そのコミットの file
+ * 環境変数での差し替えは override: false で止められる。差し替えたときは読んだ先を標準エラーに 1 回出す
  *
  * @param {string} file リポジトリのルートからの相対パス、または絶対パス
- * @param {{root?: string, rev?: string}} options ルートと読むコミット
- * @returns {string} プラグインのソース
+ * @param {{root?: string, rev?: string, override?: boolean}} [options] ルート、読むコミット、環境変数で差し替えるか
+ * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
  */
-function pluginSource(file, options = {}) {
+function readPluginSource(file, options = {}) {
   const root = options.root ?? findRoot();
-  const rev = options.rev ?? process.env.MZ_VERIFY_REV;
-  const replacement = process.env.MZ_VERIFY_SOURCE;
+  const relative = path.isAbsolute(file) ? path.relative(root, file) : file;
 
-  if (replacement != null && replacement !== '') {
-    return fs.readFileSync(path.resolve(replacement), 'utf8');
+  if (isGiven(options.rev)) {
+    return readFromRevision(root, relative, options.rev);
   }
 
-  if (rev != null && rev !== '') {
-    const relative = path.isAbsolute(file) ? path.relative(root, file) : file;
+  if (options.override !== false) {
+    const sourceOverride = process.env.MZ_VERIFY_SOURCE;
+    const revOverride = process.env.MZ_VERIFY_REV;
+    let result = null;
 
-    return execFileSync('git', ['show', `${rev}:${relative.split(path.sep).join('/')}`], { cwd: root, encoding: 'utf8' });
+    if (isGiven(sourceOverride)) {
+      const filename = path.resolve(sourceOverride);
+      result = { source: fs.readFileSync(filename, 'utf8'), filename };
+    } else if (isGiven(revOverride)) {
+      result = readFromRevision(root, relative, revOverride);
+    }
+
+    if (result !== null) {
+      const notice = `[mz-core-verify] ${relative} の代わりに ${result.filename} を読む`;
+
+      if (reportedOverrides.has(notice) === false) {
+        reportedOverrides.add(notice);
+        console.error(notice);
+      }
+
+      return result;
+    }
   }
 
-  return fs.readFileSync(path.resolve(root, file), 'utf8');
+  const filename = path.resolve(root, file);
+
+  return { source: fs.readFileSync(filename, 'utf8'), filename };
+}
+
+/**
+ * 切り出すクラス名を決める。オプションに応じて必要なクラスを足す
+ *
+ * @param {string[]} classes 指定されたクラス名
+ * @param {{stubDrawing: boolean, hasParameters: boolean, hasDatabase: boolean}} needs オプションから決まる要否
+ * @returns {Set<string>} 切り出すクラス名
+ */
+function resolveClassNames(classes, needs) {
+  const classNames = new Set(['JsExtensions', ...classes]);
+
+  if (needs.hasParameters) {
+    classNames.add('PluginManager');
+  }
+
+  if (needs.hasDatabase) {
+    classNames.add('DataManager');
+  }
+
+  if (needs.stubDrawing) {
+    for (const name of ['Window', 'Bitmap']) {
+      if (classNames.has(name)) {
+        throw new Error(`stubDrawing は ${name} を代用するため、classes に ${name} を入れない`);
+      }
+    }
+
+    // Point と Rectangle は実物を使う（継承元の PIXI は代用品）
+    classNames.add('Point');
+    classNames.add('Rectangle');
+  }
+
+  return classNames;
+}
+
+/**
+ * クラス名から区画を選び、コアでの定義順に並べる
+ *
+ * @param {Map<string, object>} sectionsByName クラス名から区画への対応
+ * @param {Set<string>} classNames 切り出すクラス名
+ * @returns {object[]} 実行する順の区画
+ */
+function selectSections(sectionsByName, classNames) {
+  const selectedSections = new Set();
+
+  for (const name of classNames) {
+    const section = sectionsByName.get(name);
+
+    if (section === undefined) {
+      throw new Error(`${name} がコアスクリプトに見つからない。node mz_core_env.cjs list で名前を確かめる`);
+    }
+
+    selectedSections.add(section);
+  }
+
+  return [...selectedSections].sort((a, b) => a.fileIndex - b.fileIndex || a.lineOffset - b.lineOffset);
+}
+
+/**
+ * 継承元がそろっているかを確かめる
+ * 無いと Object.create(undefined.prototype) で分かりにくいエラーになるため、実行前に名前を挙げる
+ *
+ * @param {object[]} orderedSections 実行する区画
+ * @param {Set<string>} definedNames 区画で定義されるクラス名
+ * @param {vm.Context} context 代用品を置いたコンテキスト
+ * @returns {void}
+ */
+function assertParentsDefined(orderedSections, definedNames, context) {
+  for (const section of orderedSections) {
+    for (const [, child, parent] of section.source.matchAll(INHERITANCE_PATTERN)) {
+      const parentRoot = parent.split('.')[0];
+
+      if (definedNames.has(parentRoot) === false && context[parentRoot] === undefined) {
+        throw new Error(`${child} は ${parent} を継承している。classes に ${parentRoot} を加えるか、prelude で代用品を定義する`);
+      }
+    }
+  }
+}
+
+/**
+ * クラス単位より細かく切り出した範囲を実行する
+ *
+ * @param {vm.Context} context 実行先のコンテキスト
+ * @param {string} root リポジトリのルート
+ * @param {{file: string, from: string, to: string}[]} snippets 切り出す範囲
+ * @returns {void}
+ */
+function runSnippets(context, root, snippets) {
+  for (const { file, from, to } of snippets) {
+    const filename = coreFilePath(root, file);
+    const source = fs.readFileSync(filename, 'utf8');
+    const start = source.indexOf(from);
+    const end = source.indexOf(to, start + from.length);
+
+    if (start < 0 || end < 0) {
+      throw new Error(`rmmz_${file}.js に「${from}」から「${to}」までの範囲が見つからない`);
+    }
+
+    const lineOffset = source.slice(0, start).split('\n').length - 1;
+
+    vm.runInContext(source.slice(start, end), context, { filename, lineOffset });
+  }
 }
 
 /**
  * コアの一部とプラグインを動かす実行環境を作る
  *
  * @param {object} options 設定
- * @param {string[]} [options.classes] コアから切り出すクラス名。コアでの定義順に実行する
+ * @param {string[]} [options.classes] コアから切り出すクラス名。書く順によらず、コアでの定義順に実行する
  * @param {{file: string, from: string, to: string}[]} [options.snippets] クラス単位より細かく切り出す範囲。classes の後に実行する
  * @param {object} [options.globals] コアより先に置く代用品（Node 側で作った値）
  * @param {string} [options.prelude] コアより先にコンテキスト内で実行するコード。代用のクラスはここで定義する
@@ -388,93 +361,50 @@ function pluginSource(file, options = {}) {
  */
 function createCoreEnv(options = {}) {
   const root = options.root ?? findRoot();
-  const sections = loadSections(root);
+  const stubDrawing = options.stubDrawing === true;
   const pluginParameters = options.pluginParameters ?? {};
   const database = options.database ?? {};
 
-  const classNames = new Set(['JsExtensions', ...(options.classes ?? [])]);
-  if (Object.keys(pluginParameters).length > 0) {
-    classNames.add('PluginManager');
-  }
-
-  if (Object.keys(database).length > 0) {
-    classNames.add('DataManager');
-  }
-
-  if (options.stubDrawing === true) {
-    for (const name of ['Window', 'Bitmap']) {
-      if (classNames.has(name)) {
-        throw new Error(`stubDrawing は ${name} を代用するため、classes に ${name} を入れない`);
-      }
-    }
-
-    // Point と Rectangle は PIXI の代用品を継承元にして実物を使う
-    classNames.add('Point');
-    classNames.add('Rectangle');
-  }
-
-  const selected = new Set();
-  for (const name of classNames) {
-    const section = sections.get(name);
-    if (section === undefined) {
-      throw new Error(`コアスクリプトに ${name} の区画が見つからない。node mz_core_env.cjs list で名前を確かめる`);
-    }
-
-    selected.add(section);
-  }
+  const classNames = resolveClassNames(options.classes ?? [], {
+    stubDrawing,
+    hasParameters: Object.keys(pluginParameters).length > 0,
+    hasDatabase: Object.keys(database).length > 0,
+  });
+  const orderedSections = selectSections(loadSections(root), classNames);
+  const definedNames = new Set(orderedSections.flatMap((section) => section.names));
 
   // ブラウザの window と navigator は、入力処理が参照する最小限だけ用意する
   const context = vm.createContext({ console, navigator: {} });
   context.window = context;
-  const globals = { ...(options.stubDrawing === true ? DRAWING_DEFAULT_GLOBALS() : {}), ...options.globals };
+
+  const globals = { ...(stubDrawing ? createDrawingDefaultGlobals() : {}), ...options.globals };
   Object.assign(context, globals);
 
-  if (options.stubDrawing === true) {
-    vm.runInContext(DRAWING_PRELUDE, context, { filename: 'stubDrawing' });
+  if (stubDrawing) {
+    context.__mzVerifyRecorder = stubs.recorder;
+    vm.runInContext(fs.readFileSync(DRAWING_PRELUDE_FILE, 'utf8'), context, { filename: DRAWING_PRELUDE_FILE });
   }
 
   if (options.prelude != null) {
     vm.runInContext(options.prelude, context, { filename: 'prelude' });
   }
 
-  const ordered = [...selected].sort((a, b) => a.fileIndex - b.fileIndex || a.lineOffset - b.lineOffset);
-  const defined = new Set(ordered.flatMap((section) => section.names));
+  assertParentsDefined(orderedSections, definedNames, context);
 
-  // 継承元が無いと Object.create(undefined.prototype) で分かりにくいエラーになるため先に確かめる
-  for (const section of ordered) {
-    for (const [, child, parent] of section.source.matchAll(INHERITANCE_PATTERN)) {
-      const parentRoot = parent.split('.')[0];
-      if (defined.has(parentRoot) === false && context[parentRoot] === undefined) {
-        throw new Error(`${child} は ${parent} を継承している。classes に ${parentRoot} を加えるか、prelude で代用品を定義する`);
-      }
-    }
-  }
-
-  for (const section of ordered) {
+  for (const section of orderedSections) {
     vm.runInContext(section.source, context, { filename: section.filename, lineOffset: section.lineOffset });
   }
 
-  for (const { file, from, to } of options.snippets ?? []) {
-    const filename = path.join(root, 'mz_scripts', `rmmz_${file}.js`);
-    const source = fs.readFileSync(filename, 'utf8');
-    const start = source.indexOf(from);
-    const end = source.indexOf(to, start + from.length);
-    if (start < 0 || end < 0) {
-      throw new Error(`rmmz_${file}.js に「${from}」から「${to}」までの範囲が見つからない`);
-    }
+  runSnippets(context, root, options.snippets ?? []);
 
-    const lineOffset = source.slice(0, start).split('\n').length - 1;
-    vm.runInContext(source.slice(start, end), context, { filename, lineOffset });
-  }
-
-  // 起動時の Input.initialize と TouchInput.initialize のうち、DOM のイベント登録を除いた状態の初期化
+  // Input.initialize と TouchInput.initialize から、DOM のイベント登録を除いた初期化だけをおこなう
   for (const name of ['Input', 'TouchInput']) {
-    if (defined.has(name)) {
+    if (definedNames.has(name)) {
       context[name].clear();
     }
   }
 
-  // DataManager の区画は $gameParty などを null で宣言するため、代用品を置き直す
+  // DataManager の区画は $gameParty などを null で宣言し直すため、代用品を置き直す
   for (const [name, value] of Object.entries(globals)) {
     if (context[name] === null) {
       context[name] = value;
@@ -482,11 +412,9 @@ function createCoreEnv(options = {}) {
   }
 
   for (const [name, parameters] of Object.entries(pluginParameters)) {
-    const stringified = Object.fromEntries(Object.entries(parameters).map(([key, value]) => {
-      // 実際のプラグインパラメータは文字列で届き、構造体や配列は JSON 文字列になる
-      return [key, typeof value === 'string' ? value : JSON.stringify(value)];
-    }));
-    context.PluginManager.setParameters(name, toContextValue(context, stringified));
+    const entries = Object.entries(parameters).map(([key, value]) => [key, toPluginParameterString(value)]);
+
+    context.PluginManager.setParameters(name, toContextValue(context, Object.fromEntries(entries)));
   }
 
   const env = {
@@ -513,6 +441,7 @@ function createCoreEnv(options = {}) {
     setDatabase(entries) {
       for (const [name, value] of Object.entries(entries)) {
         context[name] = toContextValue(context, value);
+
         if (context.DataManager !== undefined && context[name] != null) {
           context.DataManager.onLoad(context[name]);
         }
@@ -541,15 +470,16 @@ function createCoreEnv(options = {}) {
     },
 
     /**
-     * プラグインを実行する。修正前のコードは rev か環境変数 MZ_VERIFY_REV で指定する
+     * プラグインを実行する。読む版の差し替えは readPluginSource を参照
      *
      * @param {string} file リポジトリのルートからの相対パス、または絶対パス
-     * @param {{rev?: string}} [loadOptions] 読むコミット
+     * @param {{rev?: string, override?: boolean}} [loadOptions] 読むコミット、環境変数で差し替えるか
      * @returns {void}
      */
     loadPlugin(file, loadOptions = {}) {
-      const source = pluginSource(file, { root, rev: loadOptions.rev });
-      vm.runInContext(source, context, { filename: path.resolve(root, file) });
+      const { source, filename } = readPluginSource(file, { ...loadOptions, root });
+
+      vm.runInContext(source, context, { filename });
     },
 
     /**
@@ -566,6 +496,7 @@ function createCoreEnv(options = {}) {
 
     /**
      * 1 フレーム進める。SceneManager.updateMain と同じく入力を先に更新し、続けて updaters を順に呼ぶ
+     * Input や TouchInput を globals の代用品で与えた場合も、update があれば呼ぶ
      *
      * @param {...Function} updaters ウィンドウの update など、フレームごとに呼ぶ処理
      * @returns {void}
@@ -619,35 +550,55 @@ function createKeyboard(env) {
     // cancel と menu は escape として扱われる（Input._isEscapeCompatible）
     const buttonName = name === 'cancel' || name === 'menu' ? 'escape' : name;
     const entry = Object.entries(env.context.Input.keyMapper).find(([, mapped]) => mapped === buttonName);
+
     if (entry === undefined) {
       throw new Error(`Input.keyMapper に ${name} のキーが無い`);
     }
 
     return Number(entry[0]);
   };
-  const event = (name) => ({ keyCode: keyCodeOf(name), preventDefault() {} });
 
-  return {
+  const keyEvent = (name) => ({ keyCode: keyCodeOf(name), preventDefault() {} });
+
+  const keyboard = {
+    /**
+     * キーを押す
+     *
+     * @param {string} name ok や left などのボタン名
+     * @returns {void}
+     */
     down(name) {
-      env.context.Input._onKeyDown(event(name));
-    },
-    up(name) {
-      env.context.Input._onKeyUp(event(name));
+      env.context.Input._onKeyDown(keyEvent(name));
     },
 
     /**
-     * キーを押して 1 フレーム進め、離す
+     * キーを離す
+     *
+     * @param {string} name ok や left などのボタン名
+     * @returns {void}
+     */
+    up(name) {
+      env.context.Input._onKeyUp(keyEvent(name));
+    },
+
+    /**
+     * キーを押して 1 フレーム進め、離して 1 フレーム進める
+     * 離した後のフレームが無いと、続けて同じキーを押しても押した瞬間として扱われない
      *
      * @param {string} name ok や left などのボタン名
      * @param {...Function} updaters フレームごとに呼ぶ処理
      * @returns {void}
      */
     press(name, ...updaters) {
-      this.down(name);
+      keyboard.down(name);
       env.frame(...updaters);
-      this.up(name);
+
+      keyboard.up(name);
+      env.frame(...updaters);
     },
   };
+
+  return keyboard;
 }
 
 /**
@@ -658,20 +609,30 @@ function createKeyboard(env) {
  * @returns {object} マウス操作
  */
 function createMouse(env) {
-  const event = (x, y, button = 0) => ({ pageX: x, pageY: y, button, preventDefault() {} });
+  const mouseEvent = (x, y, button = 0) => ({ pageX: x, pageY: y, button, preventDefault() {} });
 
-  return {
+  const mouse = {
     down(x, y) {
-      env.context.TouchInput._onMouseDown(event(x, y));
+      env.context.TouchInput._onMouseDown(mouseEvent(x, y));
     },
+
     move(x, y) {
-      env.context.TouchInput._onMouseMove(event(x, y));
+      env.context.TouchInput._onMouseMove(mouseEvent(x, y));
     },
+
     up(x, y) {
-      env.context.TouchInput._onMouseUp(event(x, y));
+      env.context.TouchInput._onMouseUp(mouseEvent(x, y));
     },
+
+    /**
+     * 右ボタンを押す。コアは押した時点でキャンセルとして扱い、右ボタンを離す処理は無視するため、押すだけにする
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @returns {void}
+     */
     rightClick(x, y) {
-      env.context.TouchInput._onMouseDown(event(x, y, 2));
+      env.context.TouchInput._onMouseDown(mouseEvent(x, y, 2));
     },
 
     /**
@@ -683,12 +644,15 @@ function createMouse(env) {
      * @returns {void}
      */
     click(x, y, ...updaters) {
-      this.down(x, y);
+      mouse.down(x, y);
       env.frame(...updaters);
-      this.up(x, y);
+
+      mouse.up(x, y);
       env.frame(...updaters);
     },
   };
+
+  return mouse;
 }
 
 /**
@@ -699,15 +663,16 @@ function createMouse(env) {
  */
 function createTouch(env) {
   const touching = [];
-  const event = (point) => ({
+
+  const touchEvent = (point) => ({
     changedTouches: [{ pageX: point.x, pageY: point.y }],
     touches: touching.map(({ x, y }) => ({ pageX: x, pageY: y })),
     preventDefault() {},
   });
 
-  return {
+  const touch = {
     /**
-     * 指を置く。すでに置いている指があれば 2 本目以降として扱われ、コアではキャンセルになる
+     * 指を置く。すでに置いている指があれば 2 本目以降として扱われ、コアではキャンセル操作になる
      *
      * @param {number} x キャンバス上の X 座標
      * @param {number} y キャンバス上の Y 座標
@@ -716,12 +681,22 @@ function createTouch(env) {
     start(x, y) {
       const point = { x, y };
       touching.push(point);
-      env.context.TouchInput._onTouchStart(event(point));
+
+      env.context.TouchInput._onTouchStart(touchEvent(point));
     },
+
+    /**
+     * 最後に置いた指を動かす。指を置いていなければ、その位置での移動として渡す
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @returns {void}
+     */
     move(x, y) {
       const point = touching.at(-1) ?? { x, y };
       Object.assign(point, { x, y });
-      env.context.TouchInput._onTouchMove(event(point));
+
+      env.context.TouchInput._onTouchMove(touchEvent(point));
     },
 
     /**
@@ -733,15 +708,28 @@ function createTouch(env) {
      */
     end(x, y) {
       touching.pop();
-      env.context.TouchInput._onTouchEnd(event({ x, y }));
+
+      env.context.TouchInput._onTouchEnd(touchEvent({ x, y }));
     },
+
+    /**
+     * 指を置いて 1 フレーム進め、同じ位置で離して 1 フレーム進める
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @param {...Function} updaters フレームごとに呼ぶ処理
+     * @returns {void}
+     */
     tap(x, y, ...updaters) {
-      this.start(x, y);
+      touch.start(x, y);
       env.frame(...updaters);
-      this.end(x, y);
+
+      touch.end(x, y);
       env.frame(...updaters);
     },
   };
+
+  return touch;
 }
 
 const stubs = {
@@ -771,7 +759,7 @@ const stubs = {
 
   /**
    * どのメソッドを呼んでも記録だけする代用品。SoundManager や AudioManager に使う
-   * 戻り値が必要なメソッドは overrides で与える
+   * 戻り値が必要なメソッドは overrides で与える。与えていないメソッドは undefined を返す
    *
    * @param {object} [overrides] 中身を与えるメソッドやプロパティ
    * @returns {Proxy} 代用品。calls に [メソッド名, ...引数] が記録される
@@ -780,7 +768,7 @@ const stubs = {
     const calls = [];
 
     return new Proxy(overrides, {
-      get(target, property) {
+      get(target, property, receiver) {
         if (property === 'calls') {
           return calls;
         }
@@ -788,16 +776,18 @@ const stubs = {
         if (property in target) {
           const value = target[property];
 
-          return typeof value === 'function'
-            ? (...args) => {
-              calls.push([property, ...args]);
+          if (typeof value !== 'function') {
+            return value;
+          }
 
-              return value(...args);
-            }
-            : value;
+          return (...args) => {
+            calls.push([property, ...args]);
+
+            return Reflect.apply(value, receiver, args);
+          };
         }
 
-        // Promise と誤認されないよう then などの記号は持たない
+        // Promise と誤認されないよう、then と Symbol のプロパティは持たない
         if (typeof property === 'symbol' || property === 'then') {
           return undefined;
         }
@@ -810,7 +800,62 @@ const stubs = {
   },
 };
 
-const damage = (overrides = {}) => ({ critical: false, elementId: 0, formula: '0', type: 0, variance: 20, ...overrides });
+/**
+ * stubDrawing で、ウィンドウの初期化が参照するグローバルの代用品を作る。globals で与えた値を優先する
+ *
+ * @returns {object} $gameSystem、ImageManager、ColorManager の代用品
+ */
+function createDrawingDefaultGlobals() {
+  return {
+    $gameSystem: {
+      windowPadding: () => 12,
+      windowOpacity: () => 192,
+      windowTone: () => [0, 0, 0],
+      mainFontFace: () => 'rmmz-mainfont',
+      numberFontFace: () => 'rmmz-numberfont',
+      mainFontSize: () => 26,
+    },
+
+    // アイコンと顔画像の大きさはコアの既定値（ImageManager.standardIconWidth など）
+    ImageManager: stubs.recorder({
+      iconWidth: 32,
+      iconHeight: 32,
+      faceWidth: 144,
+      faceHeight: 144,
+      standardIconWidth: 32,
+      standardIconHeight: 32,
+      standardFaceWidth: 144,
+      standardFaceHeight: 144,
+      loadSystem: () => null,
+      loadFace: () => null,
+      loadCharacter: () => null,
+    }),
+
+    ColorManager: stubs.recorder(),
+  };
+}
+
+// 使用効果と特徴のコード（Game_Action.EFFECT_*, Game_BattlerBase.TRAIT_* と同じ値）
+const codes = {
+  EFFECT_RECOVER_HP: 11,
+  EFFECT_RECOVER_MP: 12,
+  EFFECT_GAIN_TP: 13,
+  EFFECT_ADD_STATE: 21,
+  EFFECT_REMOVE_STATE: 22,
+  TRAIT_XPARAM: 22,
+  TRAIT_SPARAM: 23,
+  TRAIT_ATTACK_ELEMENT: 31,
+};
+
+/**
+ * アイテムとスキルのダメージ欄。一部の項目だけ上書きしても、残りは既定値になる
+ *
+ * @param {object} [overrides] 上書きする項目
+ * @returns {object} ダメージ欄
+ */
+function damage(overrides = {}) {
+  return { critical: false, elementId: 0, formula: '0', type: 0, variance: 20, ...overrides };
+}
 
 // データベースの 1 件分。エディタで新規作成したときの値を既定にし、必要な項目だけ上書きする
 const data = {
@@ -818,33 +863,45 @@ const data = {
     id: 1, name: '', iconIndex: 0, autoRemovalTiming: 0, chanceByDamage: 100, maxTurns: 1, minTurns: 1,
     message1: '', message2: '', message3: '', message4: '', messageType: 1, motion: 0, note: '', overlay: 0,
     priority: 50, releaseByDamage: false, removeAtBattleEnd: false, removeByDamage: false, removeByRestriction: false,
-    removeByWalking: false, restriction: 0, stepsToRemove: 100, traits: [], ...overrides,
+    removeByWalking: false, restriction: 0, stepsToRemove: 100, traits: [],
+    ...overrides,
   }),
+
   item: (overrides = {}) => ({
     id: 1, name: '', animationId: 0, consumable: true, description: '', effects: [],
     hitType: 0, iconIndex: 0, itypeId: 1, note: '', occasion: 0, price: 0, repeats: 1, scope: 7, speed: 0,
-    successRate: 100, tpGain: 0, ...overrides, damage: damage(overrides.damage),
+    successRate: 100, tpGain: 0,
+    ...overrides,
+    damage: damage(overrides.damage),
   }),
+
   skill: (overrides = {}) => ({
     id: 1, name: '', animationId: -1, description: '', effects: [], hitType: 0, iconIndex: 0, message1: '',
     message2: '', messageType: 1, mpCost: 0, note: '', occasion: 1, repeats: 1, requiredWtypeId1: 0,
     requiredWtypeId2: 0, scope: 1, speed: 0, stypeId: 1, successRate: 100, tpCost: 0, tpGain: 0,
-    ...overrides, damage: damage(overrides.damage),
+    ...overrides,
+    damage: damage(overrides.damage),
   }),
+
   enemy: (overrides = {}) => ({
-    id: 1, name: '', actions: [{ conditionParam1: 0, conditionParam2: 0, conditionType: 0, rating: 5, skillId: 1 }],
-    battlerHue: 0, battlerName: '', dropItems: [], exp: 0, gold: 0, note: '',
+    id: 1, name: '', battlerHue: 0, battlerName: '', dropItems: [], exp: 0, gold: 0, note: '',
+    actions: [{ conditionParam1: 0, conditionParam2: 0, conditionType: 0, rating: 5, skillId: 1 }],
     params: [200, 0, 30, 30, 30, 30, 30, 30],
-    traits: [{ code: 22, dataId: 0, value: 0.95 }, { code: 22, dataId: 1, value: 0.05 }, { code: 31, dataId: 1, value: 0 }],
+    traits: [
+      // 命中率 95%、回避率 5%、攻撃時属性 物理
+      { code: codes.TRAIT_XPARAM, dataId: 0, value: 0.95 },
+      { code: codes.TRAIT_XPARAM, dataId: 1, value: 0.05 },
+      { code: codes.TRAIT_ATTACK_ELEMENT, dataId: 1, value: 0 },
+    ],
     ...overrides,
   }),
 
   /**
    * $dataSystem のうち、用語（TextManager）が参照する部分
-   * 文言は仮のもの。検証で文言を比べる場合は messages で与える
+   * 文言は仮のもの。検証で文言を比べる場合は overrides.terms.messages で与える
    *
    * @param {object} [overrides] terms.messages などの上書き
-   * @returns {object} $dataSystem の代用
+   * @returns {object} $dataSystem の代用品
    */
   system: (overrides = {}) => ({
     ...overrides,
@@ -871,29 +928,38 @@ const data = {
   }),
 };
 
-// 使用効果と特徴のコード（Game_Action.EFFECT_*, Game_BattlerBase.TRAIT_* と同じ値）
-const codes = {
-  EFFECT_RECOVER_HP: 11, EFFECT_RECOVER_MP: 12, EFFECT_GAIN_TP: 13, EFFECT_ADD_STATE: 21, EFFECT_REMOVE_STATE: 22,
-  TRAIT_XPARAM: 22, TRAIT_SPARAM: 23, TRAIT_ATTACK_ELEMENT: 31,
-};
+module.exports = { createCoreEnv, readPluginSource, findRoot, stubs, data, codes };
 
-module.exports = { createCoreEnv, pluginSource, findRoot, stubs, data, codes };
+/**
+ * list コマンド: 切り出せるクラス名をコアスクリプトの種類ごとに表示する
+ *
+ * @param {string} [fileFilter] core や objects など。省略するとすべて
+ * @returns {void}
+ */
+function printClassNames(fileFilter) {
+  const classNamesByFile = new Map();
+
+  for (const [name, section] of loadSections(findRoot())) {
+    if (fileFilter !== undefined && section.file !== fileFilter) {
+      continue;
+    }
+
+    const classNames = classNamesByFile.get(section.file) ?? [];
+    classNames.push(name);
+    classNamesByFile.set(section.file, classNames);
+  }
+
+  for (const [file, classNames] of classNamesByFile) {
+    console.log(`${file}: ${classNames.join(' ')}`);
+  }
+}
 
 if (require.main === module) {
-  const [command, file] = process.argv.slice(2);
+  const [command, fileFilter] = process.argv.slice(2);
 
   if (command === 'list') {
-    const byFile = new Map();
-    for (const [name, section] of loadSections(findRoot())) {
-      if (file === undefined || section.file === file) {
-        byFile.set(section.file, [...(byFile.get(section.file) ?? []), name]);
-      }
-    }
-
-    for (const [name, classes] of byFile) {
-      console.log(`${name}: ${classes.join(' ')}`);
-    }
+    printClassNames(fileFilter);
   } else {
-    console.log('使い方: node mz_core_env.cjs list [core|managers|objects|scenes|sprites|windows]');
+    console.log(`使い方: node mz_core_env.cjs list [${CORE_FILES.join('|')}]`);
   }
 }

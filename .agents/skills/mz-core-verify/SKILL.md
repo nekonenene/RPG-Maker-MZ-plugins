@@ -10,25 +10,30 @@ description: >-
 
 # コアスクリプトでの検証（RPGツクールMZ プラグイン用）
 
-`mz_scripts/rmmz_*.js` から必要なクラスだけを切り出し、`vm.createContext` で作った専用のグローバル空間でコア → プラグインの順に実行する。描画・音・画像読み込みなど検証に関係しない部分は代用品にし、入力と計算は実物を動かして結果を `node:assert` で確かめる。
+`mz_scripts/rmmz_*.js` から必要なクラスだけを切り出し、`vm.createContext` で作ったグローバル変数の空間（以下コンテキスト）で、コア → プラグインの順に実行する。描画・音・画像読み込みなど検証に関係しない部分は代用品にし、入力と計算は実物を動かして結果を `node:assert` で確かめる。
 
 AGENTS.md に従う。`mz_scripts/` は読むだけで変更しない。
+
+**vm は隔離の仕組みではない。** 読み込んだコードは `node` と同じ権限で動き、ファイルの読み書きもコマンドの実行もできる。自分たちが書いたプラグインと公式のコアスクリプト以外（外部からの PR、`mz_scripts/plugins/` の第三者のプラグインなど）は、コードを読んでから動かすか、ユーザーに確認する。
 
 ## 使いどころ
 
 | 向き不向き | 対象 |
 |---|---|
 | 向く | ダメージ・TP・ステートなどの計算（`rmmz_objects.js`）、プラグインパラメータとメモ欄タグの解釈、セーブデータへの保存と復元、キー・マウス・タッチの入力からウィンドウの操作までの流れ、フレーム単位のタイミング |
-| 手間がかかる | 戦闘の進行（`BattleManager`）やマップ・イベントの処理。用意するデータと代用品が多い。必要な場面だけ `Game_Action.apply` などを直接呼ぶ形に絞る |
+| 手間がかかる | 戦闘の進行（`BattleManager`）やマップ・イベントの処理。用意するデータと代用品が多い。確かめたい場面に絞り、`Game_Action.apply` などを直接呼ぶ |
 | 向かない | 見た目、演出、アニメーション、実機での操作感、ほかのプラグインとの組み合わせ |
 
-ツクールで動作確認できる場合も、ツクールでは再現しにくい細かなタイミングや境界値の確認に併用できる。
+ツクールで動作確認できる場合も、再現しにくい細かなタイミングや境界値の確認に使える。
 
 ## 共通スクリプト
 
-`scripts/mz_core_env.cjs` に、コアの切り出し、実行環境の作成、データベースとパラメータの登録、描画の土台の代用品、フレーム送り、キー・マウス・タッチ操作、データの雛形をまとめている。
+`scripts/` に次の 2 つを置いている。
 
-スキルの中に置くのは、スキルの手順と一緒に使う道具で、プラグイン（`my_plugins/`）でもリポジトリの利用者向けのファイルでもないため。`.claude/skills/mz-core-verify` は `.agents/skills/mz-core-verify` へのリンクで、どちらのパスから `require` してもよい。共通スクリプトは自分の位置から上へ `mz_scripts/rmmz_core.js` を探すので、検証スクリプトがリポジトリの外にあっても動く。
+- `mz_core_env.cjs`: コアの切り出し、実行環境の作成、データベースとパラメータの登録、フレーム送り、キー・マウス・タッチ操作、データの雛形
+- `drawing_prelude.js`: 描画の土台の代用品（`stubDrawing: true` で読み込まれる）
+
+プラグインではなくこのスキルの手順と一緒に使う道具なので、スキルの中に置いている。`.claude/skills/mz-core-verify` は `.agents/skills/mz-core-verify` へのリンクで、どちらのパスから `require` してもよい。共通スクリプトは、自分が入っているリポジトリのルートの `mz_scripts/` を使う。検証スクリプト自体はリポジトリの外にあってもよい。
 
 切り出せるクラス名は次で一覧できる。
 
@@ -38,29 +43,37 @@ node .claude/skills/mz-core-verify/scripts/mz_core_env.cjs list objects
 
 ## 検証スクリプトの置き場所
 
-- 検証スクリプトはリポジトリに入れず、作業用の場所（セッションのスクラッチパッドや `/tmp` 以下）に置く。Git 管理外の `mz_scripts/` に依存し、特定の修正の細部に合わせた内容で、プラグインの変更に合わせて保守する仕組みも無いため。リポジトリに残したい場合はユーザーに聞く
+- 検証スクリプトはリポジトリに入れず、セッションのスクラッチパッドに置く。スクラッチパッドが無ければ `mktemp -d` で作ったディレクトリに置く。Git 管理外の `mz_scripts/` に依存し、保守する仕組みも無いため。リポジトリに残したい場合はユーザーに聞く
 - 共通スクリプトは絶対パスで `require` する（例 `require('<リポジトリ>/.claude/skills/mz-core-verify/scripts/mz_core_env.cjs')`）
 - 報告には検証スクリプトのパスと実行コマンドを書き、レビュアーや監督が同じ検証を再実行できるようにする
+- ほかの作業者が書いた検証スクリプトを再実行する前に中身を読み、`require` しているのが共通スクリプトと `node:` の組み込みモジュールだけで、ファイルの書き込み、ネットワーク、子プロセスを使っていないことを確かめる
 
 ## 代用品の決め方
 
-確かめたい処理と、その処理が呼ぶ処理は実物を使う。迷ったら実物を読み込み、動かない原因が描画・音・DOM にあるときだけ代用する。
+確かめたい処理と、そこから呼ばれる処理は実物を使う。迷ったら実物を読み込み、動かない原因が描画・音・DOM にあるときだけ代用する。
 
-| 実物を使う | 代用する |
-|---|---|
-| プラグインがエイリアスするクラスと、その継承元のうち処理に関わるもの | PIXI、`Bitmap`、`Window`（core）など描画の土台（`stubDrawing: true`） |
-| `Input`、`TouchInput` | `Graphics`（座標変換と画面サイズだけ。`stubs.graphics()`） |
-| 計算に使う `Game_*` のクラス、`TextManager`、`PluginManager`、`DataManager` のメモ欄の解釈 | `SoundManager`、`AudioManager`、`ImageManager`、`ColorManager`（`stubs.recorder()` で呼び出しを記録） |
-| `Window_Base` 以下のウィンドウのクラス（`initialize` も含む） | `ConfigManager` の保存、`$gameParty` などのうち検証の対象でない部分 |
-| データベース（雛形 `data.*` から必要な項目だけ上書き） | |
+実物を使うもの:
+
+- プラグインがエイリアスするクラスと、その継承元のうち処理に関わるもの
+- `Input`、`TouchInput`
+- 計算に使う `Game_*` のクラス、`TextManager`、`PluginManager`、`DataManager` のメモ欄の解釈
+- `Window_Base` 以下のウィンドウのクラス（`initialize` も含む）
+- データベース（雛形 `data.*` から必要な項目だけ上書きする）
+
+代用するもの:
+
+- PIXI、`Bitmap`、`Window`（core）など描画の土台（`stubDrawing: true`）
+- `Graphics`（座標変換と画面サイズだけ。`stubs.graphics()`）
+- `SoundManager`、`AudioManager`、`ImageManager`、`ColorManager`（`stubs.recorder()` で呼び出しを記録する）
+- `ConfigManager` の保存と、`$gameParty` などで検証の対象でない部分
 
 **代用しすぎない。** 代用品は本物と違う動きをしうるので、代用した部分の挙動は確かめたことにならない。たとえば `Input` を代用すると、キーのリピート間隔や押下の判定がコアと違っても気づけない。代用した理由を検証スクリプトのコメントに残し、報告にも書く。
 
-代用品はコアに合わせる。メソッドを代用するときはコアの該当メソッドを読み、プラグインと検証に関係する戻り値と副作用をそろえる。
+代用品はコアに合わせる。メソッドを代用するときはコアの該当メソッドを読み、プラグインと検証に関係する戻り値と副作用をそろえる。`stubs.recorder()` は与えていないメソッドに `undefined` を返すので、`$gameTemp.isPlaytest()` のように戻り値で分岐するメソッドは `overrides` で与える。
 
 ## 書き方の型
 
-`node <検証スクリプト>` で実行すると、`node:test` がケースごとの成否を表示し、失敗があれば終了コードが 0 以外になる。1 ケースごとに `createCoreEnv` で環境を作り直し、前のケースの状態を持ち越さない。
+`node <検証スクリプト>` で実行すると、`node:test` がケースごとの成否を表示し、失敗があれば終了コードが 0 以外になる。ケースごとに `createCoreEnv` で環境を作り直し、前のケースの状態を持ち越さない。
 
 ### 計算系（例 ステートで TP の回復を止めるプラグイン）
 
@@ -73,14 +86,16 @@ const { createCoreEnv, stubs, data, codes } = require('<リポジトリ>/.claude
 
 function setup(parameters = {}) {
   const env = createCoreEnv({
-    // 実物: 確かめる処理と、その処理が呼ぶクラス（コアでの定義順に並べて実行される）
+    // 実物で動かすクラス。書く順によらず、コアでの定義順に実行される
     classes: [
       'TextManager', 'Game_Item', 'Game_Action', 'Game_ActionResult',
       'Game_BattlerBase', 'Game_Battler', 'Game_Enemy', 'Window_Base', 'Window_BattleLog',
     ],
+
     // 代用: 描画の土台、パーティと一時データ
     stubDrawing: true,
     globals: { $gameParty: { inBattle: () => true }, $gameTemp: stubs.recorder() },
+
     pluginParameters: { HTN_Xxx: { ItemRecover: false, ...parameters } },
     database: {
       $dataSystem: data.system(),
@@ -92,6 +107,7 @@ function setup(parameters = {}) {
       $dataEnemies: [null, data.enemy({ id: 1, name: 'スライム' })],
     },
   });
+
   env.loadPlugin('my_plugins/HTN_Xxx/HTN_Xxx.js');
 
   const { Game_Enemy, Game_Action, Window_BattleLog, Rectangle } = env.context;
@@ -104,31 +120,35 @@ function setup(parameters = {}) {
     action.setItem(itemId);
     action.apply(target);
   };
-  const battleLog = () => {
+
+  // TP の増減を表示したときに、バトルログに積まれる文言
+  const tpDamageTexts = () => {
     const log = new Window_BattleLog(new Rectangle(0, 0, 816, 360));
     log.displayTpDamage(target);
+
     const texts = log._methods.filter((method) => method.name === 'addText').map((method) => method.params[0]);
 
     return env.fromContext(texts);
   };
 
-  return { env, target, useItem, battleLog };
+  return { env, target, useItem, tpDamageTexts };
 }
 
 test('タグ付きステート中は、アイテムの「TP増加」が止まり、無効メッセージが出る', () => {
-  const { target, useItem, battleLog } = setup();
+  const { target, useItem, tpDamageTexts } = setup();
   target.setTp(10);
   target.addState(2);
 
   useItem(1);
+
   assert.equal(target.tp, 10);
-  assert.deepEqual(battleLog(), ['スライムのＴＰを回復できない！']);
+  assert.deepEqual(tpDamageTexts(), ['スライムのＴＰを回復できない！']);
 });
 ```
 
 ### 入力系（例 オプション画面に矢印を足すプラグイン）
 
-`stubDrawing: true` を付けると、ウィンドウをコアの `initialize` ごと `new` で作れる。1 フレームは `env.frame(updater)` で進め、キー・マウス・タッチは `env.keys`・`env.mouse`・`env.touch` でコアのイベント処理に渡す。
+`stubDrawing: true` を付けると、ウィンドウをコアの `initialize` ごと `new` で作れる。
 
 ```js
 function setup(parameters = {}) {
@@ -136,83 +156,110 @@ function setup(parameters = {}) {
     alwaysDash: false, commandRemember: false, touchUI: true,
     bgmVolume: 80, bgsVolume: 100, meVolume: 100, seVolume: 20,
   };
+
   const sound = stubs.recorder();
+
   const env = createCoreEnv({
     classes: [
       'Input', 'TouchInput', 'TextManager',
       'Window_Base', 'Window_Scrollable', 'Window_Selectable', 'Window_Command', 'Window_Options', 'Scene_Options',
     ],
-    // Scene_Options はプラグインのエイリアスに要るだけなので、継承元を空のクラスで代用する
+
+    // 代用: 描画の土台、画面、音、設定の保存
     stubDrawing: true,
-    prelude: 'function Scene_MenuBase() {}',
     globals: { Graphics: stubs.graphics(), SoundManager: sound, ConfigManager: config },
+    // Scene_Options はエイリアスに要るだけなので、継承元を空の関数で代用する
+    prelude: 'function Scene_MenuBase() {}',
+
     pluginParameters: { HTN_Xxx: parameters },
     database: { $dataSystem: data.system() },
   });
+
   env.loadPlugin('my_plugins/HTN_Xxx/HTN_Xxx.js');
 
   const { Window_Options, Rectangle } = env.context;
-  const win = new Window_Options(new Rectangle(100, 40, 480, 332));
-  const update = () => win.update();
+  const optionsWindow = new Window_Options(new Rectangle(100, 40, 480, 332));
+  const updateWindow = () => optionsWindow.update();
 
   // 行の中の位置（ウィンドウの内側の座標）を画面座標にする
   const toScreen = (row, xInLine) => {
-    const line = win.itemLineRect(row);
+    const line = optionsWindow.itemLineRect(row);
 
     return [
-      win.x + win.padding + line.x + xInLine - win.origin.x,
-      win.y + win.padding + line.y + line.height / 2 - win.origin.y,
+      optionsWindow.x + optionsWindow.padding + line.x + xInLine - optionsWindow.origin.x,
+      optionsWindow.y + optionsWindow.padding + line.y + line.height / 2 - optionsWindow.origin.y,
     ];
   };
 
-  return { env, config, sound, win, update, toScreen };
+  return { env, config, sound, optionsWindow, updateWindow, toScreen };
 }
 
 test('長押しすると、24 フレーム後から 6 フレームごとに値が上がる', () => {
-  const { env, config, win, update, toScreen } = setup();
-  const bgm = win.findSymbol('bgmVolume');
-  win.select(bgm);
+  const { env, config, optionsWindow, updateWindow, toScreen } = setup();
+  const bgm = optionsWindow.findSymbol('bgmVolume');
+  optionsWindow.select(bgm);
   config.bgmVolume = 0;
 
-  env.mouse.down(...toScreen(bgm, win.itemLineRect(bgm).width - 20));
-  env.frame(update);
+  env.mouse.down(...toScreen(bgm, optionsWindow.itemLineRect(bgm).width - 20));
+  env.frame(updateWindow);
   assert.equal(config.bgmVolume, 20);
-  env.advance(23, update);
+
+  // 押してから 23、24、29、30 フレーム目
+  env.advance(22, updateWindow);
+  assert.equal(config.bgmVolume, 20);
+
+  env.advance(1, updateWindow);
   assert.equal(config.bgmVolume, 40);
+
+  env.advance(5, updateWindow);
+  assert.equal(config.bgmVolume, 40);
+
+  env.advance(1, updateWindow);
+  assert.equal(config.bgmVolume, 60);
 });
 ```
 
 ### 手順
 
-1. 仕様（ヘルプ、README、依頼）から、確かめる挙動をケースに分ける。通常の使い方に加え、パラメータの既定値と変更後、境界値、`docs/mz_plugin_pitfalls.md` の関連場面（戦闘外、ロード後など）を含める
-2. 確かめる処理がコアのどこを通るかを `mz_scripts/` で読み、`classes` と代用品を決める
-3. 検証スクリプトを書いて実行する。`ReferenceError: X is not defined` はコアが参照するグローバルが無いことを示す。上の表で実物か代用かを決めて足す
-4. **修正前のコードで失敗することを確かめる。** 検証が問題を見逃していないことを示すため、次のどれかで同じ検証を動かし、確かめたい修正に対応するケースが期待どおりの理由で失敗することを見る。すべてのケースが失敗する場合は、読み込みや代用品の誤りを疑う
+1. 仕様（ヘルプ、README、依頼）から、確かめる挙動をケースに分ける。通常の使い方に加え、パラメータの既定値と変更後、境界値、`docs/mz_plugin_pitfalls.md` に挙がっている関連する場面（戦闘外、ロード後など）を含める
+2. プラグインの分岐（if 文、三項演算子、早期 return、パラメータとタグの解釈）を列挙し、どのケースがどの分岐を通るかを対応づける。対応するケースが無い分岐はケースを足すか、確かめていない範囲として報告する
+3. 確かめる処理がコアのどこを通るかを `mz_scripts/` で読み、`classes` と代用品を決める
+4. 検証スクリプトを書いて実行する。`ReferenceError: X is not defined` はコアが参照するグローバルが無いことを示す。上の「代用品の決め方」で実物か代用かを決めて足す
+5. **修正前のコードで失敗することを確かめる。** 次のどれかで同じ検証を動かし、修正に対応するケースが、assert のメッセージどおりの理由で失敗するのを見る。すべてのケースが失敗する場合は、読み込みや代用品の誤りを疑う
     - 修正前のコミット: `MZ_VERIFY_REV=<コミット> node <検証スクリプト>`（`loadPlugin` が `git show` で読む）
     - 未コミットの修正前のコピーや、修正箇所をわざと壊したコピー: `MZ_VERIFY_SOURCE=<ファイル> node <検証スクリプト>`
     - 新規プラグインなら、プラグインを読み込まない状態（空のファイルを `MZ_VERIFY_SOURCE` に渡す）
-5. 修正後のコードですべてのケースが通ることを確かめる
+6. 修正後のコードですべてのケースが通ることを確かめる
+
+環境変数はコマンドの前に付けて指定し、`export` しない。残ったまま手順 6 を実行すると、修正後ではなく差し替えた版を検証してしまう。差し替えたときは、読んだ版が標準エラーに出る。
+
+プラグインを読み込まない状態でも通るケースは、コアの挙動を確かめているだけの対照になる。報告ではそのことを明記する。
 
 ### 確かめ方のこつ
 
 - 内部のプロパティではなく、ユーザーに見える結果（設定値、TP、バトルログに積まれた文言、効果音の呼び出し、再描画した行）を確かめる
-- コンテキストの中で作られた配列やオブジェクトを `assert.deepEqual`（strict）で比べるときは、`env.fromContext()` で Node 側の値にしてから比べる。プロトタイプが違うため、中身が同じでも一致しない
+- パラメータは、既定値と同じ値を渡すと、パラメータを無視する実装でも通る。既定値と違う値を渡すケースを含める
+- コンテキストの中で作られた配列やオブジェクトは、`assert.deepEqual`（strict）に渡す前に `env.fromContext()` で Node 側の値にする。プロトタイプが違うため、中身が同じでも一致しない
 - 逆に、実行中にデータの配列やオブジェクトを差し替えるときは `env.toContext()` を通す。コアの `Array.prototype.contains` などはコンテキスト側の配列にだけある
 - データベースは `database` か `env.setDatabase()` で渡す。実際の読み込みと同じく `DataManager.onLoad` でメモ欄が `meta` になる
 - 乱数が入る処理は、成功率 100% のスキルなど結果が決まるデータを使うか、`env.run('Math.random = () => 0')` で固定する
 - `env.frame(updater)` は `SceneManager.updateMain` と同じく `Input.update()` と `TouchInput.update()` を先に呼び、続けて渡した処理を呼ぶ
-- キーは `env.keys.press('ok', updater)`、マウスは `env.mouse.click(x, y, updater)` や `down`・`move`・`up`、タッチは `env.touch.start(x, y)`・`move`・`end`・`tap` を使う。2 本目の指の `touch.start` はコアではキャンセルになる
+- キーは `env.keys.press('ok', updater)`、マウスは `env.mouse.click(x, y, updater)` や `down`・`move`・`up`、タッチは `env.touch.start(x, y)`・`move`・`end`・`tap` を使う。`press`・`click`・`tap` は、押して 1 フレーム、離して 1 フレーム進める。2 本目の指の `touch.start` は、コアではキャンセル操作（`TouchInput.isCancelled()`）として扱われる
 - スプライトなど `stubDrawing` でも `initialize` を通せないクラスは、`env.instance('クラス名', { ... })` で初期化を通さずに作り、処理に必要なプロパティだけ与える
-- 継承元が読み込まれていないと、`createCoreEnv` が継承元の名前を挙げてエラーにする。`classes` に足すか、`prelude` で代用品を定義する。`prelude` で定義する名前は `function` 宣言か `var` で書く（`class` や `const` はほかのスクリプトから見えない）
+- 継承元が読み込まれていないと、`createCoreEnv` が継承元の名前を挙げてエラーにする。`classes` に加えるか、`prelude` で代用品を定義する。`prelude` で定義する名前は `function` 宣言か `var` で書く。`class` や `const` はコンテキストのプロパティにならず、継承元の確認で見つからない
+- プラグインを複数読み込み、差し替えたくないもの（依存先のプラグインなど）があれば、`env.loadPlugin(file, { override: false })` で環境変数による差し替えを止める
 
 ### 共通スクリプトが自動でおこなうこと
 
 - `JsExtensions`（`Number.prototype.clamp`、`String.prototype.format` など）を常に読み込む
-- `pluginParameters` があれば `PluginManager` を、`database` があれば `DataManager` を読み込む。パラメータの値は実際と同じく文字列にして登録する（構造体と配列は JSON 文字列）
-- `stubDrawing: true` なら、PIXI・`Bitmap`・`Window`（core）を代用し、`Point` と `Rectangle` を実物で読み込む。ウィンドウの初期化が参照する `$gameSystem`・`ImageManager`・`ColorManager` も、`globals` や `classes` で与えなければ代用する。代用の `Window` は大きさ、座標、開閉、カーソル位置をコアと同じに計算し、描画は `Bitmap` の `calls` に記録するだけ。ウィンドウレイヤーは画面の左上にあり拡大縮小しないものとし、文字幅は概算
+- `pluginParameters` があれば `PluginManager` を、`database` があれば `DataManager` を読み込む
+- パラメータは、プラグイン管理から届くときと同じ形にして登録する。値はすべて文字列にし、構造体と配列は中身を文字列にしてから JSON 文字列にする。`@default` は補わないので、既定値のケースでもパラメータを明示して渡す
+- `stubDrawing: true` なら、PIXI・`Bitmap`・`Window`（core）を代用し、`Point` と `Rectangle` を実物で読み込む。ウィンドウの初期化が参照する `$gameSystem`・`ImageManager`・`ColorManager` も、`globals` や `classes` で与えなければ代用する
+    - 代用の `Window` は大きさ、座標、開閉、カーソル位置をコアと同じに計算する。描画は `Bitmap` の `calls` に記録するだけで、描いたときの色や不透明度は残らない
+    - 前提: ウィンドウレイヤーは画面の左上にあって拡大縮小しない。文字幅は文字数 × フォントサイズの概算
 - `Input` と `TouchInput` を読み込んだら `clear()` で状態を初期化する
-- `DataManager` の区画が `$gameParty` などを `null` にするため、`globals` の値を置き直す
-- コアのファイル名と行番号をエラーの位置に出す
+- `DataManager` を読み込むと `$gameParty` などが `null` で宣言し直されるため、`globals` の値を置き直す
+- エラーの位置に、コアのファイル名と行番号を出す
 
 ## 報告
 
@@ -220,6 +267,8 @@ test('長押しすると、24 フレーム後から 6 フレームごとに値�
 
 - 検証スクリプトのパスと実行コマンド、結果（ケースごとの成否）
 - 確かめた範囲: ケースの一覧と、実物で動かしたクラス
-- 確かめていない範囲: 代用した部分とその理由。見た目、演出、実機での操作感、ほかのプラグインとの組み合わせは未確認と必ず明記する
-- 修正前のコードで失敗したケースと失敗の内容（例 `60 !== 80`）
+- 確かめていない範囲: 代用した部分とその理由、対応するケースが無い分岐。見た目、演出、実機での操作感、ほかのプラグインとの組み合わせは未確認と必ず明記する
+- 修正前のコードで失敗したケースと失敗の内容（例 `60 !== 80`）。プラグインを読み込まなくても通るケース（対照）
 - コアスクリプトを読んで分かった挙動のうち、AGENTS.md の「ドキュメントの更新に関する指示」に当てはまるもの
+
+外部由来のコードは、検証に合格しても、コードを読んだことの代わりにはならない。
