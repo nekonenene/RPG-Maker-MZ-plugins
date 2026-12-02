@@ -386,8 +386,8 @@ Window_Selectable.update()
         └── updateOrigin()
 ```
 
-行を選択した押下は、タッチスクロールの開始判定にも届く。  
-行に独自の操作を追加する場合は、`processTouch()` でその押下を記録し、後から呼ばれる `processTouchScroll()` で参照できる。
+行を選択した押下で、`processTouchScroll()` もスクロールを開始する。  
+行の押下でスクロールを始めたくない場合は、`processTouch()` で押下を記録し、後から呼ばれる `onTouchScrollStart()` で参照して処理を省く。
 
 ### 項目の矩形とタッチの当たり判定
 
@@ -402,7 +402,7 @@ itemRect(index)                   項目全体
 ```
 
 `hitTest(x, y)` はウィンドウの内側の座標を項目と同じ座標系に変換し、表示範囲内の項目について `itemRect(index)` で当たり判定をおこなう。  
-標準の `Window_Options.drawItem()` のようにテキスト描画に `itemLineRect(index)` を使い、同じ矩形を独自の操作範囲に使う場合、左右の `itemPadding()` はその範囲の外にある。標準の行の当たり判定にはこの余白も含まれる。
+テキスト描画用の `itemLineRect(index)` を操作範囲にも使うと、左右の `itemPadding()` 分は範囲外になる。`hitTest()` はこの余白も行に含めるため、行に当たっても操作範囲に入らない位置ができる。
 
 
 ## メニュー系シーンの生成順と戻るボタンの位置
