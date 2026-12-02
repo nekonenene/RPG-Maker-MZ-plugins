@@ -386,8 +386,8 @@ Window_Selectable.update()
         └── updateOrigin()
 ```
 
-行を選択した押下で、`processTouchScroll()` もスクロールを開始する。  
-行の押下でスクロールを始めたくない場合は、`processTouch()` で押下を記録し、後から呼ばれる `onTouchScrollStart()` で参照して処理を省く。
+行を選択する押下でも、`processTouchScroll()` は `onTouchScrollStart()` を呼んでタッチスクロールの追跡を始める。  
+行の押下でスクロールを始めたくない場合は、`processTouch()` で押下を記録し、後から呼ばれる `onTouchScrollStart()` で参照して処理を省く。ただし慣性スクロールを止める `setScrollAccel(0, 0)` は残す。
 
 ### 項目の矩形とタッチの当たり判定
 
