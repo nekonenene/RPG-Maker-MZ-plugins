@@ -14,7 +14,7 @@
 // - 大きさ、座標、開閉、カーソル位置の計算はコアの Window と同じにする
 // - 描画は Bitmap の calls に記録するだけにする。描いたときの色や不透明度は残らない
 // - __mzVerifyRecorder は mz_core_env.cjs が渡す stubs.recorder
-// - 最上位の名前は function 宣言か var で書く。const や class はコンテキストのプロパティにならず、
+// - トップレベルで定義する名前は function 宣言か var で書く。const や class はコンテキストのプロパティにならず、
 //   mz_core_env.cjs の継承元の確認で見つからないため
 
 /* global __mzVerifyRecorder, Point, Rectangle */
@@ -22,6 +22,9 @@
 
 var PIXI = {
   Container: function() {},
+
+  // Sprite 系のクラスを読み込めるようにするだけで、new で初期化はできない（env.instance で作る）
+  Sprite: function() {},
 
   Point: function(x, y) {
     this.x = x || 0;
@@ -36,9 +39,9 @@ var PIXI = {
   },
 };
 
-PIXI.Point.prototype.set = function(x, y) {
-  this.x = x || 0;
-  this.y = y === undefined ? this.x : y;
+PIXI.Point.prototype.set = function(x = 0, y = x) {
+  this.x = x;
+  this.y = y;
 };
 
 PIXI.Rectangle.prototype.contains = function(x, y) {
@@ -55,6 +58,8 @@ PIXI.Rectangle.prototype.pad = function(paddingX = 0, paddingY = paddingX) {
   this.y -= paddingY;
   this.width += paddingX * 2;
   this.height += paddingY * 2;
+
+  return this;
 };
 
 // Window_Selectable.refreshCursorForAll が使う
@@ -68,8 +73,11 @@ PIXI.Rectangle.prototype.enlarge = function(rectangle) {
   this.width = right - left;
   this.y = top;
   this.height = bottom - top;
+
+  return this;
 };
 
+// PIXI の clone と同じく、呼び出し元と同じ型（コアの Rectangle）を返す
 PIXI.Rectangle.prototype.clone = function() {
   return new Rectangle(this.x, this.y, this.width, this.height);
 };
@@ -102,16 +110,16 @@ function Bitmap(width, height) {
   this.smooth = true;
 
   this.calls = [];
+
+  // コアの Bitmap.blt などが globalAlpha を読んで戻すため、値を持たせる
   this.context = __mzVerifyRecorder({ globalAlpha: 1 });
   this.baseTexture = __mzVerifyRecorder({});
 }
 
-var __mzVerifyRecordedBitmapMethods = [
+for (const name of [
   'blt', 'clear', 'clearRect', 'fillRect', 'fillAll',
   'gradientFillRect', 'strokeRect', 'drawCircle', 'drawText', 'resize',
-];
-
-for (const name of __mzVerifyRecordedBitmapMethods) {
+]) {
   Bitmap.prototype[name] = function(...args) {
     this.calls.push([name, ...args]);
   };
@@ -146,7 +154,7 @@ function Window() {
 Window.prototype = Object.create(PIXI.Container.prototype);
 Window.prototype.constructor = Window;
 
-// コアの Window.prototype.initialize と同じ段落に分けている。スプライトの部品は作らない
+// コアの Window.prototype.initialize と同じ位置で空行を入れている。スプライトの部品は作らない
 Window.prototype.initialize = function() {
   this.x = 0;
   this.y = 0;
@@ -167,9 +175,9 @@ Window.prototype.initialize = function() {
 
   this.contents = null;
   this.contentsBack = null;
-  this.opacity = 255;
-  this.backOpacity = 255;
-  this.contentsOpacity = 255;
+  this._opacity = 255;
+  this._backOpacity = 255;
+  this._contentsOpacity = 255;
 
   this.origin = new Point();
   this.active = true;
@@ -192,15 +200,18 @@ for (const name of ['width', 'height', 'padding', 'margin']) {
   });
 }
 
-Object.defineProperty(Window.prototype, 'openness', {
-  get: function() {
-    return this._openness;
-  },
-  set: function(value) {
-    this._openness = value.clamp(0, 255);
-  },
-  configurable: true,
-});
+// コアと同じく 0〜255 に収める
+for (const name of ['openness', 'opacity', 'backOpacity', 'contentsOpacity']) {
+  Object.defineProperty(Window.prototype, name, {
+    get: function() {
+      return this['_' + name];
+    },
+    set: function(value) {
+      this['_' + name] = value.clamp(0, 255);
+    },
+    configurable: true,
+  });
+}
 
 Object.defineProperty(Window.prototype, 'innerWidth', {
   get: function() {
@@ -287,6 +298,7 @@ Window.prototype.addChild = function(child) {
   return child;
 };
 
+// コアは窓枠の直後に差し込むが、並び順は再現しない（update を呼ぶ順だけが変わる）
 Window.prototype.addChildToBack = Window.prototype.addChild;
 
 Window.prototype.addInnerChild = function(child) {

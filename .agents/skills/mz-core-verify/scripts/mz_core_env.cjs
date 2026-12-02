@@ -27,8 +27,11 @@ const DEFINITION_PATTERN = /^function ([A-Za-z_$][\w$]*)\s*\(/gm;
 const INHERITANCE_PATTERN = /^([A-Za-z_$][\w$]*)\.prototype = Object\.create\(([\w$.]+)\.prototype\)/gm;
 const DRAWING_PRELUDE_FILE = path.join(__dirname, 'drawing_prelude.js');
 
-// 差し替えを知らせた組み合わせ。ケースごとに環境を作り直しても 1 回だけ知らせる
-const reportedOverrides = new Set();
+// リポジトリのルートごとに、コアを読んで区画に分けた結果。ケースごとに環境を作り直しても 1 回だけ読む
+const sectionCache = new Map();
+
+// 標準エラーに出した差し替えの通知。ケースごとに環境を作り直しても、同じ通知は 1 回だけ出す
+const reportedNotices = new Set();
 
 /**
  * 値が指定されているか（null、undefined、空文字列でないか）
@@ -39,6 +42,24 @@ const reportedOverrides = new Set();
 function isGiven(value) {
   return value != null && value !== '';
 }
+
+/**
+ * 同じ内容は 1 回だけ標準エラーに出す
+ *
+ * @param {string} message 出す内容
+ * @returns {void}
+ */
+function noticeOnce(message) {
+  if (reportedNotices.has(message)) {
+    return;
+  }
+
+  reportedNotices.add(message);
+  console.error(message);
+}
+
+//-----------------------------------------------------------------------------
+// コアスクリプトの切り出し
 
 /**
  * mz_scripts/rmmz_core.js があるリポジトリのルートを、start から上へ探す
@@ -62,7 +83,7 @@ function findRoot(start = __dirname) {
     const parent = path.dirname(dir);
 
     if (parent === dir) {
-      throw new Error(`${start} とその上の階層に mz_scripts/rmmz_core.js が無い。root を指定するか、コアスクリプトを mz_scripts/ に置く`);
+      throw new Error(`${start} とその上の階層に mz_scripts/rmmz_core.js が無い。root を指定するか、コアスクリプトを mz_scripts/ に置くようユーザーに頼む`);
     }
 
     dir = parent;
@@ -84,8 +105,6 @@ function coreFilePath(root, file) {
   return path.join(root, 'mz_scripts', `rmmz_${file}.js`);
 }
 
-const sectionCache = new Map();
-
 /**
  * コアスクリプトを区切り行（//-----）ごとの区画に分け、区画で定義されるクラス名から引けるようにする
  *
@@ -101,7 +120,8 @@ function loadSections(root) {
 
   CORE_FILES.forEach((file, fileIndex) => {
     const filename = coreFilePath(root, file);
-    const lines = fs.readFileSync(filename, 'utf8').split('\n');
+    // 改行が CRLF に変換されたファイルでも区切り行を見つけられるようにする
+    const lines = fs.readFileSync(filename, 'utf8').split(/\r?\n/);
 
     const addSection = (start, end) => {
       const source = lines.slice(start, end).join('\n');
@@ -137,114 +157,7 @@ function loadSections(root) {
 }
 
 /**
- * 値をコンテキスト内の JSON.parse で作り直し、コンテキスト側の Array や Object にする
- * コアの Array.prototype.contains などはコンテキスト側にだけ追加されるため
- *
- * @param {vm.Context} context 実行先のコンテキスト
- * @param {*} value 変換する値（JSON にできるもの）
- * @returns {*} コンテキスト側の値
- */
-function toContextValue(context, value) {
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return vm.runInContext('JSON.parse', context)(JSON.stringify(value));
-}
-
-/**
- * プラグインパラメータの値を、プラグイン管理から届くときと同じ文字列にする
- * 末端の値はすべて文字列になり、構造体と配列は中身を文字列にしてから JSON 文字列にする
- * （例 [{ volume: 90 }] → '["{\"volume\":\"90\"}"]'）
- *
- * @param {*} value パラメータの値
- * @returns {string} 文字列にした値
- */
-function toPluginParameterString(value) {
-  if (typeof value === 'string') {
-    return value;
-  }
-
-  if (Array.isArray(value)) {
-    return JSON.stringify(value.map(toPluginParameterString));
-  }
-
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value).map(([key, item]) => [key, toPluginParameterString(item)]);
-
-    return JSON.stringify(Object.fromEntries(entries));
-  }
-
-  return String(value);
-}
-
-/**
- * コミット時点のファイルを git show で読む
- *
- * @param {string} root リポジトリのルート
- * @param {string} relative リポジトリのルートからの相対パス
- * @param {string} rev コミット
- * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
- */
-function readFromRevision(root, relative, rev) {
-  const object = `${rev}:${relative.split(path.sep).join('/')}`;
-
-  // rev が - で始まっても git のオプションとして扱わせない
-  const source = execFileSync('git', ['show', '--end-of-options', object], { cwd: root, encoding: 'utf8' });
-
-  return { source, filename: object };
-}
-
-/**
- * プラグインのソースを読む。修正前のコードなど別の版で検証するときは、次の優先順で読む先を差し替える
- * 1. 引数 rev: そのコミットの file
- * 2. 環境変数 MZ_VERIFY_SOURCE: そのパスのファイル（未コミットの修正前のコピーや、わざと壊したコピー）
- * 3. 環境変数 MZ_VERIFY_REV: そのコミットの file
- * 環境変数での差し替えは override: false で止められる。差し替えたときは読んだ先を標準エラーに 1 回出す
- *
- * @param {string} file リポジトリのルートからの相対パス、または絶対パス
- * @param {{root?: string, rev?: string, override?: boolean}} [options] ルート、読むコミット、環境変数で差し替えるか
- * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
- */
-function readPluginSource(file, options = {}) {
-  const root = options.root ?? findRoot();
-  const relative = path.isAbsolute(file) ? path.relative(root, file) : file;
-
-  if (isGiven(options.rev)) {
-    return readFromRevision(root, relative, options.rev);
-  }
-
-  if (options.override !== false) {
-    const sourceOverride = process.env.MZ_VERIFY_SOURCE;
-    const revOverride = process.env.MZ_VERIFY_REV;
-    let result = null;
-
-    if (isGiven(sourceOverride)) {
-      const filename = path.resolve(sourceOverride);
-      result = { source: fs.readFileSync(filename, 'utf8'), filename };
-    } else if (isGiven(revOverride)) {
-      result = readFromRevision(root, relative, revOverride);
-    }
-
-    if (result !== null) {
-      const notice = `[mz-core-verify] ${relative} の代わりに ${result.filename} を読む`;
-
-      if (reportedOverrides.has(notice) === false) {
-        reportedOverrides.add(notice);
-        console.error(notice);
-      }
-
-      return result;
-    }
-  }
-
-  const filename = path.resolve(root, file);
-
-  return { source: fs.readFileSync(filename, 'utf8'), filename };
-}
-
-/**
- * 切り出すクラス名を決める。オプションに応じて必要なクラスを足す
+ * 切り出すクラス名を決める。classes と stubDrawing が衝突していないかも確かめる
  *
  * @param {string[]} classes 指定されたクラス名
  * @param {{stubDrawing: boolean, hasParameters: boolean, hasDatabase: boolean}} needs オプションから決まる要否
@@ -302,6 +215,7 @@ function selectSections(sectionsByName, classNames) {
 /**
  * 継承元がそろっているかを確かめる
  * 無いと Object.create(undefined.prototype) で分かりにくいエラーになるため、実行前に名前を挙げる
+ * PIXI.Sprite のような継承元は、代用品の PIXI にその名前があるかまで確かめる
  *
  * @param {object[]} orderedSections 実行する区画
  * @param {Set<string>} definedNames 区画で定義されるクラス名
@@ -311,17 +225,30 @@ function selectSections(sectionsByName, classNames) {
 function assertParentsDefined(orderedSections, definedNames, context) {
   for (const section of orderedSections) {
     for (const [, child, parent] of section.source.matchAll(INHERITANCE_PATTERN)) {
-      const parentRoot = parent.split('.')[0];
+      const [parentGlobal, ...members] = parent.split('.');
 
-      if (definedNames.has(parentRoot) === false && context[parentRoot] === undefined) {
-        throw new Error(`${child} は ${parent} を継承している。classes に ${parentRoot} を加えるか、prelude で代用品を定義する`);
+      // コアのクラス（Tilemap.Layer の Tilemap など）は、これから実行するので中身までは確かめない
+      if (definedNames.has(parentGlobal)) {
+        continue;
       }
+
+      const resolved = members.reduce((value, member) => value?.[member], context[parentGlobal]);
+
+      if (resolved !== undefined) {
+        continue;
+      }
+
+      if (members.length > 0) {
+        throw new Error(`${child} は ${parent} を継承している。prelude で ${parent} の代用品を定義する`);
+      }
+
+      throw new Error(`${child} は ${parent} を継承している。classes に ${parent} を加えるか、prelude で代用品を定義する`);
     }
   }
 }
 
 /**
- * クラス単位より細かく切り出した範囲を実行する
+ * クラス単位より細かく切り出した範囲を実行する。範囲は from の先頭から、to の直前まで（to は含まない）
  *
  * @param {vm.Context} context 実行先のコンテキスト
  * @param {string} root リポジトリのルート
@@ -332,16 +259,317 @@ function runSnippets(context, root, snippets) {
   for (const { file, from, to } of snippets) {
     const filename = coreFilePath(root, file);
     const source = fs.readFileSync(filename, 'utf8');
+
     const start = source.indexOf(from);
     const end = source.indexOf(to, start + from.length);
 
     if (start < 0 || end < 0) {
-      throw new Error(`rmmz_${file}.js に「${from}」から「${to}」までの範囲が見つからない`);
+      throw new Error(`rmmz_${file}.js に「${from}」から「${to}」の直前までの範囲が見つからない`);
     }
 
     const lineOffset = source.slice(0, start).split('\n').length - 1;
 
     vm.runInContext(source.slice(start, end), context, { filename, lineOffset });
+  }
+}
+
+//-----------------------------------------------------------------------------
+// プラグインの読み込み
+
+/**
+ * コミット時点のファイルを git show で読む
+ *
+ * @param {string} root リポジトリのルート
+ * @param {string} relative リポジトリのルートからの相対パス
+ * @param {string} rev コミット
+ * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
+ */
+function readFromRevision(root, relative, rev) {
+  if (relative.startsWith('..')) {
+    throw new Error(`${relative} はリポジトリの外にあるため、コミットを指定して読めない`);
+  }
+
+  const revisionPath = `${rev}:${relative.split(path.sep).join('/')}`;
+
+  // rev が - で始まっても git のオプションとして扱わせない
+  const source = execFileSync('git', ['show', '--end-of-options', revisionPath], { cwd: root, encoding: 'utf8' });
+
+  return { source, filename: revisionPath };
+}
+
+/**
+ * 環境変数で指定された差し替え先を読む
+ *
+ * @param {string} root リポジトリのルート
+ * @param {string} relative リポジトリのルートからの相対パス
+ * @returns {{source: string, filename: string}|null} ソースとエラー表示に使う名前。差し替えなければ null
+ */
+function readOverrideSource(root, relative) {
+  const sourceOverride = process.env.MZ_VERIFY_SOURCE;
+
+  if (isGiven(sourceOverride)) {
+    const filename = path.resolve(sourceOverride);
+
+    return { source: fs.readFileSync(filename, 'utf8'), filename };
+  }
+
+  const revOverride = process.env.MZ_VERIFY_REV;
+
+  if (isGiven(revOverride)) {
+    return readFromRevision(root, relative, revOverride);
+  }
+
+  return null;
+}
+
+/**
+ * プラグインのソースを読む。修正前のコードなど別の版で検証するときは、次の優先順で読む先を差し替える
+ * 1. 引数 rev: そのコミットの file
+ * 2. 環境変数 MZ_VERIFY_SOURCE: そのパスのファイル（未コミットの修正前のコピーや、わざと壊したコピー）
+ * 3. 環境変数 MZ_VERIFY_REV: そのコミットの file
+ * 環境変数での差し替えは override: false で止められる。差し替えたときは読んだ先を標準エラーに 1 回出す
+ *
+ * @param {string} file リポジトリのルートからの相対パス、または絶対パス
+ * @param {{root?: string, rev?: string, override?: boolean}} [options] ルート、読むコミット、環境変数で差し替えるか
+ * @returns {{source: string, filename: string}} ソースとエラー表示に使う名前
+ */
+function readPluginSource(file, options = {}) {
+  const root = options.root ?? findRoot();
+  const relative = path.isAbsolute(file) ? path.relative(root, file) : file;
+
+  if (isGiven(options.rev)) {
+    return readFromRevision(root, relative, options.rev);
+  }
+
+  const override = options.override === false ? null : readOverrideSource(root, relative);
+
+  if (override !== null) {
+    noticeOnce(`[mz-core-verify] ${relative} の代わりに ${override.filename} を読む`);
+
+    return override;
+  }
+
+  const filename = path.resolve(root, file);
+
+  return { source: fs.readFileSync(filename, 'utf8'), filename };
+}
+
+/**
+ * プラグインパラメータの値を、プラグイン管理から届くときと同じ文字列にする
+ * 末端の値はすべて文字列になり、構造体と配列は中身を文字列にしてから JSON 文字列にする
+ * （例 [{ volume: 90 }] → '["{\"volume\":\"90\"}"]'）。値が空のときと同じく、null と undefined は空文字列にする
+ *
+ * @param {*} value パラメータの値
+ * @returns {string} 文字列にした値
+ */
+function toPluginParameterString(value) {
+  if (typeof value === 'string') {
+    return value;
+  }
+
+  if (value == null) {
+    return '';
+  }
+
+  if (Array.isArray(value)) {
+    return JSON.stringify(value.map(toPluginParameterString));
+  }
+
+  if (typeof value === 'object') {
+    return JSON.stringify(toPluginParameters(value));
+  }
+
+  return String(value);
+}
+
+/**
+ * パラメータ名から値への対応の、値をすべて文字列にする
+ *
+ * @param {object} parameters パラメータ名から値への対応
+ * @returns {object} 値を文字列にした対応
+ */
+function toPluginParameters(parameters) {
+  const entries = Object.entries(parameters).map(([key, value]) => [key, toPluginParameterString(value)]);
+
+  return Object.fromEntries(entries);
+}
+
+//-----------------------------------------------------------------------------
+// 代用品
+
+const stubs = {
+  /**
+   * 画面サイズと座標変換だけを持つ Graphics の代用品
+   * ページ座標とキャンバス座標は同じものとして扱う
+   *
+   * @param {object} [options] width, height, boxWidth, boxHeight
+   * @returns {object} Graphics の代用品
+   */
+  graphics(options = {}) {
+    const width = options.width ?? 816;
+    const height = options.height ?? 624;
+
+    return {
+      width,
+      height,
+      boxWidth: options.boxWidth ?? width,
+      boxHeight: options.boxHeight ?? height,
+      pageToCanvasX: (x) => x,
+      pageToCanvasY: (y) => y,
+      isInsideCanvas(x, y) {
+        return x >= 0 && x < this.width && y >= 0 && y < this.height;
+      },
+    };
+  },
+
+  /**
+   * どのメソッドを呼んでも記録だけする代用品。SoundManager や AudioManager に使う
+   * 戻り値が必要なメソッドは overrides で与える。与えていないメソッドは undefined を返す
+   *
+   * @param {object} [overrides] 中身を与えるメソッドやプロパティ
+   * @returns {Proxy} 代用品。calls に [メソッド名, ...引数] が記録される
+   */
+  recorder(overrides = {}) {
+    const calls = [];
+
+    return new Proxy(overrides, {
+      get(target, property, receiver) {
+        if (property === 'calls') {
+          return calls;
+        }
+
+        // toString など Object.prototype から継承した名前は記録しない
+        if (Object.hasOwn(target, property)) {
+          const value = target[property];
+
+          if (typeof value !== 'function') {
+            return value;
+          }
+
+          return (...args) => {
+            calls.push([property, ...args]);
+
+            return Reflect.apply(value, receiver, args);
+          };
+        }
+
+        // then を持つと Promise と誤認され、Symbol.toPrimitive などを持つと console.log や文字列への変換が壊れる
+        if (typeof property === 'symbol' || property === 'then') {
+          return undefined;
+        }
+
+        return (...args) => {
+          calls.push([property, ...args]);
+        };
+      },
+    });
+  },
+};
+
+/**
+ * stubDrawing のとき、ウィンドウの初期化が参照するグローバルの代用品を作る
+ *
+ * @param {vm.Context} context 代用の Bitmap を作るコンテキスト
+ * @returns {object} $gameSystem、ImageManager、ColorManager の代用品
+ */
+function createDrawingDefaultGlobals(context) {
+  // 画像は読み込まず、空の代用の Bitmap を返す。顔画像の大きさなどを参照する処理が動くように
+  const loadBitmap = () => new context.Bitmap();
+
+  // コアの ImageManager.getIconSize と getFaceSize と同じく、$dataSystem に指定があればそれを使う
+  const systemSize = (key, standard) => {
+    const system = context.$dataSystem;
+
+    return system != null && key in system ? system[key] : standard;
+  };
+
+  return {
+    $gameSystem: {
+      windowPadding: () => 12,
+      windowOpacity: () => 192,
+      windowTone: () => [0, 0, 0],
+      mainFontFace: () => 'rmmz-mainfont',
+      numberFontFace: () => 'rmmz-numberfont',
+      mainFontSize: () => 26,
+    },
+
+    ImageManager: stubs.recorder({
+      get iconWidth() {
+        return systemSize('iconSize', 32);
+      },
+      get iconHeight() {
+        return systemSize('iconSize', 32);
+      },
+      get faceWidth() {
+        return systemSize('faceSize', 144);
+      },
+      get faceHeight() {
+        return systemSize('faceSize', 144);
+      },
+      standardIconWidth: 32,
+      standardIconHeight: 32,
+      standardFaceWidth: 144,
+      standardFaceHeight: 144,
+      loadSystem: loadBitmap,
+      loadFace: loadBitmap,
+      loadCharacter: loadBitmap,
+      loadSvActor: loadBitmap,
+      loadSvEnemy: loadBitmap,
+      loadEnemy: loadBitmap,
+      loadPicture: loadBitmap,
+
+      // コアと同じく、ファイル名の先頭の記号に $ があれば 1 キャラクターの画像として扱う
+      isBigCharacter: (filename) => /^[!$]*\$/.test(path.basename(filename)),
+    }),
+
+    ColorManager: stubs.recorder(),
+  };
+}
+
+//-----------------------------------------------------------------------------
+// 実行環境
+
+/**
+ * コンテキストを作り、コアより先に置く代用品と prelude を実行する
+ * 代用品の優先順は globals、描画の代用品の順。classes で ImageManager などを読み込むと、コアの定義がどちらも上書きする
+ *
+ * @param {object} options createCoreEnv の設定
+ * @param {boolean} stubDrawing 描画の土台を代用するか
+ * @returns {{context: vm.Context, globals: object}} コンテキストと、置いた代用品
+ */
+function prepareContext(options, stubDrawing) {
+  // ブラウザの window と navigator は、入力処理が参照する最小限だけ用意する
+  const context = vm.createContext({ console, navigator: {} });
+  context.window = context;
+
+  if (stubDrawing) {
+    context.__mzVerifyRecorder = stubs.recorder;
+    vm.runInContext(fs.readFileSync(DRAWING_PRELUDE_FILE, 'utf8'), context, { filename: DRAWING_PRELUDE_FILE });
+  }
+
+  const globals = { ...(stubDrawing ? createDrawingDefaultGlobals(context) : {}), ...options.globals };
+  Object.assign(context, globals);
+
+  if (options.prelude != null) {
+    vm.runInContext(options.prelude, context, { filename: 'prelude' });
+  }
+
+  return { context, globals };
+}
+
+/**
+ * コアの実行で null に置き換わった代用品を置き直す
+ * DataManager の区画は $gameParty などを null で宣言し直すため
+ *
+ * @param {vm.Context} context コンテキスト
+ * @param {object} globals コアより先に置いた代用品
+ * @returns {void}
+ */
+function restoreNulledGlobals(context, globals) {
+  for (const [name, value] of Object.entries(globals)) {
+    if (context[name] === null) {
+      context[name] = value;
+    }
   }
 }
 
@@ -370,25 +598,13 @@ function createCoreEnv(options = {}) {
     hasParameters: Object.keys(pluginParameters).length > 0,
     hasDatabase: Object.keys(database).length > 0,
   });
+
   const orderedSections = selectSections(loadSections(root), classNames);
   const definedNames = new Set(orderedSections.flatMap((section) => section.names));
 
-  // ブラウザの window と navigator は、入力処理が参照する最小限だけ用意する
-  const context = vm.createContext({ console, navigator: {} });
-  context.window = context;
+  const { context, globals } = prepareContext(options, stubDrawing);
 
-  const globals = { ...(stubDrawing ? createDrawingDefaultGlobals() : {}), ...options.globals };
-  Object.assign(context, globals);
-
-  if (stubDrawing) {
-    context.__mzVerifyRecorder = stubs.recorder;
-    vm.runInContext(fs.readFileSync(DRAWING_PRELUDE_FILE, 'utf8'), context, { filename: DRAWING_PRELUDE_FILE });
-  }
-
-  if (options.prelude != null) {
-    vm.runInContext(options.prelude, context, { filename: 'prelude' });
-  }
-
+  // prelude で定義した代用品も継承元として数えるため、prelude の後に確かめる
   assertParentsDefined(orderedSections, definedNames, context);
 
   for (const section of orderedSections) {
@@ -404,19 +620,44 @@ function createCoreEnv(options = {}) {
     }
   }
 
-  // DataManager の区画は $gameParty などを null で宣言し直すため、代用品を置き直す
-  for (const [name, value] of Object.entries(globals)) {
-    if (context[name] === null) {
-      context[name] = value;
-    }
-  }
+  restoreNulledGlobals(context, globals);
 
   for (const [name, parameters] of Object.entries(pluginParameters)) {
-    const entries = Object.entries(parameters).map(([key, value]) => [key, toPluginParameterString(value)]);
-
-    context.PluginManager.setParameters(name, toContextValue(context, Object.fromEntries(entries)));
+    context.PluginManager.setParameters(name, toContextValue(context, toPluginParameters(parameters)));
   }
 
+  const env = createEnvApi(root, context);
+
+  // DataManager の区画は $dataActors などを null で宣言するため、コアの実行後に置く
+  env.setDatabase(database);
+
+  return env;
+}
+
+/**
+ * 値をコンテキスト内の JSON.parse で作り直し、コンテキスト側の Array や Object にする
+ * コアの Array.prototype.contains などはコンテキスト側にだけ追加されるため
+ *
+ * @param {vm.Context} context 実行先のコンテキスト
+ * @param {*} value 変換する値（JSON にできるもの）
+ * @returns {*} コンテキスト側の値
+ */
+function toContextValue(context, value) {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  return vm.runInContext('JSON.parse', context)(JSON.stringify(value));
+}
+
+/**
+ * 検証スクリプトから使う実行環境の操作をまとめる
+ *
+ * @param {string} root リポジトリのルート
+ * @param {vm.Context} context コアを実行したコンテキスト
+ * @returns {object} 実行環境
+ */
+function createEnvApi(root, context) {
   const env = {
     root,
     context,
@@ -439,10 +680,17 @@ function createCoreEnv(options = {}) {
      * @returns {void}
      */
     setDatabase(entries) {
-      for (const [name, value] of Object.entries(entries)) {
-        context[name] = toContextValue(context, value);
+      const names = Object.keys(entries);
 
-        if (context.DataManager !== undefined && context[name] != null) {
+      // DataManager が無いとメモ欄が meta にならず、タグが無いものとして黙って進むため止める
+      if (names.length > 0 && context.DataManager === undefined) {
+        throw new Error('setDatabase には DataManager が要る。createCoreEnv の classes に DataManager を加えるか、database を渡す');
+      }
+
+      for (const name of names) {
+        context[name] = toContextValue(context, entries[name]);
+
+        if (context[name] != null) {
           context.DataManager.onLoad(context[name]);
         }
       }
@@ -533,11 +781,11 @@ function createCoreEnv(options = {}) {
   env.mouse = createMouse(env);
   env.touch = createTouch(env);
 
-  // DataManager の区画は $dataActors などを null で宣言するため、コアの実行後に置く
-  env.setDatabase(database);
-
   return env;
 }
+
+//-----------------------------------------------------------------------------
+// 入力操作
 
 /**
  * 実物の Input のキーイベント処理にキーを渡す操作をまとめる
@@ -612,31 +860,55 @@ function createMouse(env) {
   const mouseEvent = (x, y, button = 0) => ({ pageX: x, pageY: y, button, preventDefault() {} });
 
   const mouse = {
-    down(x, y) {
-      env.context.TouchInput._onMouseDown(mouseEvent(x, y));
-    },
-
-    move(x, y) {
-      env.context.TouchInput._onMouseMove(mouseEvent(x, y));
-    },
-
-    up(x, y) {
-      env.context.TouchInput._onMouseUp(mouseEvent(x, y));
-    },
-
     /**
-     * 右ボタンを押す。コアは押した時点でキャンセルとして扱い、右ボタンを離す処理は無視するため、押すだけにする
+     * 左ボタンを押す
      *
      * @param {number} x キャンバス上の X 座標
      * @param {number} y キャンバス上の Y 座標
      * @returns {void}
      */
-    rightClick(x, y) {
-      env.context.TouchInput._onMouseDown(mouseEvent(x, y, 2));
+    down(x, y) {
+      env.context.TouchInput._onMouseDown(mouseEvent(x, y));
     },
 
     /**
-     * 押して 1 フレーム進め、同じ位置で離して 1 フレーム進める
+     * マウスを動かす
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @returns {void}
+     */
+    move(x, y) {
+      env.context.TouchInput._onMouseMove(mouseEvent(x, y));
+    },
+
+    /**
+     * 左ボタンを離す
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @returns {void}
+     */
+    up(x, y) {
+      env.context.TouchInput._onMouseUp(mouseEvent(x, y));
+    },
+
+    /**
+     * 右ボタンを押して 1 フレーム進める
+     * コアは押した時点でキャンセルとして扱い、右ボタンを離す処理は無視するため、離す操作は送らない
+     *
+     * @param {number} x キャンバス上の X 座標
+     * @param {number} y キャンバス上の Y 座標
+     * @param {...Function} updaters フレームごとに呼ぶ処理
+     * @returns {void}
+     */
+    rightClick(x, y, ...updaters) {
+      env.context.TouchInput._onMouseDown(mouseEvent(x, y, 2));
+      env.frame(...updaters);
+    },
+
+    /**
+     * 左ボタンを押して 1 フレーム進め、同じ位置で離して 1 フレーム進める
      *
      * @param {number} x キャンバス上の X 座標
      * @param {number} y キャンバス上の Y 座標
@@ -662,6 +934,7 @@ function createMouse(env) {
  * @returns {object} タッチ操作
  */
 function createTouch(env) {
+  // 置いている指。イベントの touches には、その時点で画面に残っている指を渡す
   const touching = [];
 
   const touchEvent = (point) => ({
@@ -693,14 +966,18 @@ function createTouch(env) {
      * @returns {void}
      */
     move(x, y) {
-      const point = touching.at(-1) ?? { x, y };
-      Object.assign(point, { x, y });
+      const point = touching.at(-1);
 
-      env.context.TouchInput._onTouchMove(touchEvent(point));
+      if (point !== undefined) {
+        point.x = x;
+        point.y = y;
+      }
+
+      env.context.TouchInput._onTouchMove(touchEvent({ x, y }));
     },
 
     /**
-     * 最後に置いた指を離す
+     * 最後に置いた指を離す。touches に離した指を含めないよう、先に取り除く
      *
      * @param {number} x キャンバス上の X 座標
      * @param {number} y キャンバス上の Y 座標
@@ -732,108 +1009,8 @@ function createTouch(env) {
   return touch;
 }
 
-const stubs = {
-  /**
-   * 画面サイズと座標変換だけを持つ Graphics の代用品
-   * ページ座標とキャンバス座標は同じものとして扱う
-   *
-   * @param {object} [options] width, height, boxWidth, boxHeight
-   * @returns {object} Graphics の代用品
-   */
-  graphics(options = {}) {
-    const width = options.width ?? 816;
-    const height = options.height ?? 624;
-
-    return {
-      width,
-      height,
-      boxWidth: options.boxWidth ?? width,
-      boxHeight: options.boxHeight ?? height,
-      pageToCanvasX: (x) => x,
-      pageToCanvasY: (y) => y,
-      isInsideCanvas(x, y) {
-        return x >= 0 && x < this.width && y >= 0 && y < this.height;
-      },
-    };
-  },
-
-  /**
-   * どのメソッドを呼んでも記録だけする代用品。SoundManager や AudioManager に使う
-   * 戻り値が必要なメソッドは overrides で与える。与えていないメソッドは undefined を返す
-   *
-   * @param {object} [overrides] 中身を与えるメソッドやプロパティ
-   * @returns {Proxy} 代用品。calls に [メソッド名, ...引数] が記録される
-   */
-  recorder(overrides = {}) {
-    const calls = [];
-
-    return new Proxy(overrides, {
-      get(target, property, receiver) {
-        if (property === 'calls') {
-          return calls;
-        }
-
-        if (property in target) {
-          const value = target[property];
-
-          if (typeof value !== 'function') {
-            return value;
-          }
-
-          return (...args) => {
-            calls.push([property, ...args]);
-
-            return Reflect.apply(value, receiver, args);
-          };
-        }
-
-        // Promise と誤認されないよう、then と Symbol のプロパティは持たない
-        if (typeof property === 'symbol' || property === 'then') {
-          return undefined;
-        }
-
-        return (...args) => {
-          calls.push([property, ...args]);
-        };
-      },
-    });
-  },
-};
-
-/**
- * stubDrawing で、ウィンドウの初期化が参照するグローバルの代用品を作る。globals で与えた値を優先する
- *
- * @returns {object} $gameSystem、ImageManager、ColorManager の代用品
- */
-function createDrawingDefaultGlobals() {
-  return {
-    $gameSystem: {
-      windowPadding: () => 12,
-      windowOpacity: () => 192,
-      windowTone: () => [0, 0, 0],
-      mainFontFace: () => 'rmmz-mainfont',
-      numberFontFace: () => 'rmmz-numberfont',
-      mainFontSize: () => 26,
-    },
-
-    // アイコンと顔画像の大きさはコアの既定値（ImageManager.standardIconWidth など）
-    ImageManager: stubs.recorder({
-      iconWidth: 32,
-      iconHeight: 32,
-      faceWidth: 144,
-      faceHeight: 144,
-      standardIconWidth: 32,
-      standardIconHeight: 32,
-      standardFaceWidth: 144,
-      standardFaceHeight: 144,
-      loadSystem: () => null,
-      loadFace: () => null,
-      loadCharacter: () => null,
-    }),
-
-    ColorManager: stubs.recorder(),
-  };
-}
+//-----------------------------------------------------------------------------
+// データの雛形
 
 // 使用効果と特徴のコード（Game_Action.EFFECT_*, Game_BattlerBase.TRAIT_* と同じ値）
 const codes = {
@@ -915,6 +1092,10 @@ const data = {
         actorLoss: '%1の%2が %3 減った！',
         enemyGain: '%1の%2が %3 増えた！',
         enemyLoss: '%1の%2が %3 減った！',
+        actorDamage: '%1は %2 のダメージを受けた！',
+        actorNoDamage: '%1はダメージを受けていない！',
+        enemyDamage: '%1に %2 のダメージを与えた！',
+        enemyNoDamage: '%1にダメージを与えられない！',
         alwaysDash: '常時ダッシュ',
         commandRemember: 'コマンド記憶',
         touchUI: 'タッチUI',
@@ -929,6 +1110,9 @@ const data = {
 };
 
 module.exports = { createCoreEnv, readPluginSource, findRoot, stubs, data, codes };
+
+//-----------------------------------------------------------------------------
+// コマンドライン
 
 /**
  * list コマンド: 切り出せるクラス名をコアスクリプトの種類ごとに表示する
@@ -956,8 +1140,9 @@ function printClassNames(fileFilter) {
 
 if (require.main === module) {
   const [command, fileFilter] = process.argv.slice(2);
+  const isValidFilter = fileFilter === undefined || CORE_FILES.includes(fileFilter);
 
-  if (command === 'list') {
+  if (command === 'list' && isValidFilter) {
     printClassNames(fileFilter);
   } else {
     console.log(`使い方: node mz_core_env.cjs list [${CORE_FILES.join('|')}]`);
