@@ -6,7 +6,7 @@
 // This software is released under the MIT License.
 // https://opensource.org/license/mit
 //
-// 2026/11/28 v1.0.0 First release
+// 2026/12/15 v0.0.1 開発中...
 //
 // --------------------------------------------------------------------------
 
@@ -16,148 +16,106 @@
  * @author hatonekoe - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
- * @param OptionNameTap
- * @text Tap Option Name
- * @desc What happens when you tap or click the name of a volume or ON/OFF option.
- * @type select
- * @default doNothing
- * @option Do Nothing
- * @value doNothing
- * @option Default Tap Behavior
- * @value defaultTap
+ * @param RespondToOptionNameTap
+ * @text Respond to Option Name Taps
+ * @desc Whether volume and ON/OFF options respond to taps or clicks on their names.
+ * @type boolean
+ * @default false
+ * @on Respond
+ * @off Ignore
  *
- * @param ValueAreaLoop
- * @text Value Loop
- * @desc Whether to loop when tapping or clicking the value area at either end.
- * @type select
- * @default stop
- * @option Do Not Loop
- * @value stop
- * @option Loop
- * @value loop
+ * @param IsLoopNumValue
+ * @text Allow Numeric Wraparound
+ * @desc Whether pressing an arrow past the minimum or maximum wraps the value, such as from 100% to 0%.
+ * @type boolean
+ * @default false
+ * @on Loop
+ * @off Do Not Loop
  *
  * @help
- * Enable this plugin in the Plugin Manager to add arrows to volume and ON/OFF
- * options. The arrow layout reserves 100 px for the option name. Other options
- * and rows too narrow for that space, the value and both arrows use their
- * original display and controls.
+ * On the RPG Maker MZ options screen, tapping or clicking a volume option
+ * normally steps the volume up. This plugin adds ◀ and ▶ arrows so players
+ * can adjust the value in either direction.
  *
- * Tap or click the left half of the value area (the "◀ value ▶" part) to
- * decrease the value by one step, or its right half to increase it by one
- * step. For ON/OFF options, the left half sets OFF and the right half sets ON.
- * If the option is not selected, it is selected and changed at the same time.
+ * Settings
  *
- * Value Loop (ValueAreaLoop) controls what happens when you press
- * the half of the value area toward the end the value has already reached
- * (for example, the right half at 100%).
- * - Do Not Loop (stop, default): the value stays unchanged, and the arrow
- *   on that side dims.
- * - Loop (loop): the value moves to the other end. Pressing the right half at
- *   100% sets volume to 0%, and pressing the left half at 0% sets it to 100%.
- *   ON/OFF options toggle. Holding down moves to the other end only once,
- *   when you press. Repeated changes stop at the end.
+ * Respond to Option Name Taps
+ *   Choose what happens when a player taps or clicks a label on the left,
+ *   such as BGM Volume. Respond uses RPG Maker MZ's standard behavior.
+ *   We recommend leaving this set to Ignore so tapping the label leaves
+ *   the setting alone.
  *
- * Hold down either half of the value area to repeat the change. If your finger
- * or pointer leaves the starting half or row, the changes stop until you press
- * again, even if you move back while still pressing.
- * Tapping the screen with a second finger while holding down the value area
- * (the default cancel gesture) undoes changes made by the arrows during that
- * press and closes the options screen. If a value change from another input is
- * detected, that value is kept.
+ * Allow Numeric Wraparound
+ *   Choose whether pressing the right arrow at 100% wraps volume to 0%
+ *   and pressing the left arrow at 0% wraps it to 100%.
  *
- * For volume and ON/OFF options, tapping or clicking left of the value area
- * (the name area) follows Tap Option Name (OptionNameTap).
- * - Do Nothing (doNothing, default): the tap or click has no action.
- *   Standard mouse hover can still select a row before clicking.
- * - Default Tap Behavior (defaultTap): tapping an unselected option selects it.
- *   Tapping a selected option performs the default OK action.
+ *   This setting applies to numeric options such as volume. For ON/OFF
+ *   options, pressing either arrow toggles the value.
  *
- * Note: Value Loop applies only to taps and clicks in the value area.
- * The OK button and tapping a selected option name with Default Tap Behavior
- * both use RPG Maker's default OK action. For volume, this adds one step
- * and wraps to 0% if it would exceed 100%, even with Do Not Loop.
+ *   With Respond enabled, tapping the name of a selected option uses
+ *   RPG Maker MZ's standard OK action. Volume still wraps to 0% if the next
+ *   step would take it over 100%, even with Do Not Loop selected.
  *
- * This plugin replaces how volume and ON/OFF options are drawn. It may not
- * work with other plugins that change how those options are drawn.
+ * This plugin changes how options are drawn. It may be incompatible with
+ * other plugins that change how the options screen looks.
  */
 
 /*:ja
  * @target MZ
- * @plugindesc オプション画面に、タップ・クリックで値を増減できる矢印を追加します (v1.0.0)
+ * @plugindesc オプション画面にタップやクリックで値を操作できる矢印を追加 (v1.0.0)
  * @author ハトネコエ - https://hato-neko.x0.com
  * @url https://github.com/nekonenene/RPG-Maker-MZ-plugins/tree/main/my_plugins/HTN_OptionArrows
  *
- * @param OptionNameTap
- * @text 項目名のタップ
+ * @param RespondToOptionNameTap
+ * @text 項目名のタップに反応するか
  * @desc 音量や ON/OFF の項目名をタップ・クリックしたときの動作
- * @type select
- * @default doNothing
- * @option 何もしない
- * @value doNothing
- * @option 標準のタップ操作
- * @value defaultTap
+ * @type boolean
+ * @default false
+ * @on 反応する
+ * @off 反応しない
  *
- * @param ValueAreaLoop
- * @text 値のループ
- * @desc 値の欄（◀ 値 ▶）をタップ・クリックしたときの、両端での動作
- * @type select
- * @default stop
- * @option ループしない
- * @value stop
- * @option ループする
- * @value loop
+ * @param IsLoopNumValue
+ * @text 数値のループを許可
+ * @desc 矢印を押したときに数値がループするか（100%→0% のようにつながるか）
+ * @type boolean
+ * @default false
+ * @on ループする
+ * @off ループしない
  *
  * @help
- * プラグイン管理で有効にすると、オプション画面の音量と ON/OFF の項目に
- * 矢印が付きます。矢印のある行では、項目名に 100 px を確保します。
- * それ以外の項目や、その 100 px・値・両方の矢印を収める幅が足りない行は、
- * 元の表示と操作になります。
+ * ツクールMZのオプション画面では、タップやクリックだと値の上昇しかできませんが、
+ * このプラグインを導入すると ◀ ▶ の矢印が表示され、値の変更がおこないやすくなります。
  *
- * 値の欄（◀ 値 ▶ の部分）の左半分をタップ・クリックすると、
- * 値が 1 段階下がり、右半分で 1 段階上がります。
- * ON/OFF の項目は左半分で OFF、右半分で ON になります。
- * 未選択の項目でも、選択と同時に値が変わります。
+ * 【設定】
+ * 項目名のタップに反応するか：
+ *   「BGM 音量」など、オプション左側の項目名が書かれているところを
+ *   タップやクリックしたときに反応するかの設定です。
  *
- * 値が端にあるときに、その端に向かう値の欄の半分（100% なら右半分）を
- * 押した場合の動作は、「値のループ」（ValueAreaLoop）で選べます。
- * - ループしない（stop、デフォルト）では、値は変わらず、
- *   端に達した側の矢印が半透明になります。
- * - ループする（loop）では、反対の端へ移ります。
- *   音量は 100% で右半分を押すと 0%、0% で左半分を押すと 100% になり、
- *   ON/OFF の項目は切り替わります。
- *   長押ししても、反対の端へ移るのは押したときの 1 回だけで、
- *   繰り返しでは端で止まります。
+ *   ツクールMZの標準の挙動は「反応する」ですが、
+ *   このプラグインとしては「反応しない」に設定しておくほうが
+ *   プレイヤーにとって違和感少なそうでオススメです。
  *
- * 値の欄の左右どちらか半分を長押しすると、値を繰り返し増減できます。
- * 指やマウスカーソルが押し始めた側や行から外れると、
- * 押したまま戻しても、押し直すまで増減が止まります。
- * 値の欄を押したまま 2 本目の指でタップする（標準のキャンセル操作）と、
- * その押下中の矢印による変更を取り消して、オプション画面が閉じます。
- * 別の入力による値の変化を検出した場合は、その値が残ります。
+ * 数値のループを許可：
+ *   値が 100% のときに右を押したら 0% に、
+ *   逆に 0% のときに左を押したら 100% になるかという設定です。
  *
- * 音量と ON/OFF の項目では、値の欄より左（項目名の部分）を
- * タップ・クリックしたときの動作を「項目名のタップ」（OptionNameTap）で選べます。
- * - 何もしない（doNothing、デフォルト）では、タップ・クリックによる操作を
- *   おこないません。マウスを重ねると、標準の動作で行が選ばれることがあります。
- * - 標準のタップ操作（defaultTap）では、未選択の行をタップすると選択し、
- *   選択中の行をタップするとツクール標準の決定動作になります。
+ *   この設定は音量のような数値の項目に適用されます。
+ *   ON/OFF の項目は、左右どちらの矢印を押しても値が切り替わります。
  *
- * 注意：「値のループ」は値の欄のタップ・クリックにだけ適用されます。
- * 決定キーや「標準のタップ操作」で選択中の項目名をタップした場合は、
- * ツクール標準の決定動作になります。音量は「ループしない」設定でも
- * 1 段階上がり、100% を超える場合は 0% に戻ります。
+ *   「項目名のタップに反応するか」を「反応する」に設定している場合は、
+ *   ツクール標準の決定動作に合わせるため、これを「ループしない」の設定にしていても
+ *   音量は 100% を超える際に 0% に戻ります。
  *
- * このプラグインは音量と ON/OFF の項目の描画を置き換えます。
- * 同じ項目の描画を変える他のプラグインとは、併用できない場合があります。
+ * ※このプラグインはオプション項目の描画を置き換えるため、
+ *   オプションの見た目を変える他のプラグインとは併用できない可能性があります。
  */
 
 (() => {
   'use strict';
 
   const parameters = PluginManager.parameters('HTN_OptionArrows');
-  // 旧パラメータだけを持つプロジェクトでも保存済みの設定を使う
-  const ignoresNameTap = (parameters.OptionNameTap ?? parameters.NameTap) !== 'defaultTap';
-  const stopsAtEdge = (parameters.ValueAreaLoop ?? parameters.EdgeBehavior) !== 'loop';
+  const ignoresNameTap = parameters.RespondToOptionNameTap !== 'true';
+  const stopsVolumeAtEdge = parameters.IsLoopNumValue !== 'true';
   const arrowAreaWidth = 40;
   const minimumNameWidth = 100;
 
@@ -374,9 +332,10 @@
     this.drawText(this.commandName(index), rect.x, rect.y, valueAreaLeft - rect.x, 'left');
     this.drawText(this.statusText(index), valueTextLeft, rect.y, this.statusWidth(), 'center');
 
-    // ループする設定では端でも押せるため、矢印を半透明にしない
-    const dimsLeftArrow = stopsAtEdge && isAtEdge(type, value, -1);
-    const dimsRightArrow = stopsAtEdge && isAtEdge(type, value, 1);
+    // ON/OFF の項目は左右どちらの矢印でも切り替わるため、音量の項目だけ半透明にする
+    const dimsAtEdge = type === 'volume' && stopsVolumeAtEdge;
+    const dimsLeftArrow = dimsAtEdge && isAtEdge(type, value, -1);
+    const dimsRightArrow = dimsAtEdge && isAtEdge(type, value, 1);
     const context = this.contents.context;
     const centerY = rect.y + rect.height / 2;
     drawArrow(context, valueAreaLeft + arrowAreaWidth / 2, centerY, -1, dimsLeftArrow);
@@ -457,8 +416,7 @@
 
   /**
    * 押し始めた項目が同じ行で選択中のときだけ、押した側へ値を 1 段階変える
-   * 押した側の端にあるときは、canWrap が true で ValueAreaLoop が loop なら反対の端へ移し、
-   * それ以外は値を変えない
+   * 押した側の端では、ループできる場合に反対の端へ移す
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {ValuePress} press 値の欄の押下状態
@@ -475,7 +433,7 @@
     }
 
     if (isAtEdge(type, latestValue, direction)) {
-      if (canWrap === false || stopsAtEdge) {
+      if (canWrap === false || (type === 'volume' && stopsVolumeAtEdge)) {
         return;
       }
 
