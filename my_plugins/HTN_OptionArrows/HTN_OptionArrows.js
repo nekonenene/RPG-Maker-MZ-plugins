@@ -118,7 +118,7 @@
   const arrowAreaWidth = 40;
   const minimumNameWidth = 100;
 
-  // 既存クラスに独自プロパティを足さないよう、押下状態はウィンドウごとに外で持つ
+  // 押下状態を既存クラスのプロパティから分離し、ウィンドウと同じ寿命で管理する
   const optionPressByWindow = new WeakMap();
   let touchStartPosition;
   let releasedAfterTouchStart = false;
@@ -129,7 +129,7 @@
   let touchMoves = [];
 
   /**
-   * 押下と解放が同じフレームに入っても押下位置を使えるようにする
+   * 押下位置を記録し、追跡状態を初期化する
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -140,7 +140,9 @@
 
     _TouchInput_onTrigger.call(this, x, y);
 
+    // 同じフレームに解放が届くと TouchInput の座標が更新されるため、押下位置を別に保持する
     touchStartPosition = new Point(x, y);
+    // 同じフレームに前の解放が残る場合もあるため、押下ごとに解放状態を初期化する
     releasedAfterTouchStart = false;
     pendingCancelBeforeRelease = false;
     touchPosition = touchStartPosition;
@@ -148,7 +150,7 @@
   };
 
   /**
-   * 同じフレームに残る前の解放と区別するため、最後の押下後に届いた解放を記録する
+   * 最後の押下に対する解放を記録する
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -163,7 +165,7 @@
   };
 
   /**
-   * 解放前のキャンセルを記録し、同じフレームの解放後のキャンセルでも保持する
+   * 解放前に届いたキャンセルを記録する
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -174,11 +176,12 @@
 
     _TouchInput_onCancel.call(this, x, y);
 
+    // 1 フレームに複数のキャンセルが届く場合があるため、解放前のキャンセルの記録を保持する
     pendingCancelBeforeRelease = pendingCancelBeforeRelease || releasedAfterTouchStart === false;
   };
 
   /**
-   * 標準では移動と判定されない小さな移動も記録し、長押し中の位置判定に使う
+   * 移動イベントの座標を記録する
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -189,12 +192,13 @@
 
     _TouchInput_onMove.call(this, x, y);
 
+    // TouchInput は移動量がしきい値を超えてから座標を更新するため、引数の座標を使う
     touchPosition = new Point(x, y);
     pendingTouchMoves.push(touchPosition);
   };
 
   /**
-   * 前回の更新以降に記録した移動と解放前のキャンセルをウィンドウ処理に渡す
+   * 移動とキャンセルの記録をフレームごとに引き渡す
    *
    * @returns {void}
    */
@@ -210,15 +214,14 @@
   };
 
   /**
-   * 矢印で操作できる行の値と描画・当たり判定に共通の位置を取得する
+   * 矢印の描画と当たり判定に使う行の情報を取得する
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {number} index 項目の行番号
-   * @returns {?{symbol: string, type: string, value: number|boolean, rect: Rectangle, valueAreaLeft: number, valueAreaRight: number, valueAreaCenterX: number}} 行の情報。矢印の対象外なら null
+   * @returns {?{symbol: string, type: string, value: number|boolean, rect: Rectangle, valueAreaLeft: number, valueAreaRight: number, valueAreaCenterX: number}} 矢印の対象外なら null
    */
   function arrowRow(optionsWindow, index) {
-    // 他のプラグインが見出しなどの行をシンボルなしで追加していても、
-    // 他のプラグインが拡張した getConfigValue などで例外にならないよう先に除く
+    // 併用プラグインが追加した見出しなどに備え、値を読む前にシンボルを確かめる
     const symbol = optionsWindow.commandSymbol(index);
     if (typeof symbol !== 'string') {
       return null;
@@ -247,7 +250,7 @@
    * 値が矢印の示す方向の端に達しているかを判定する
    *
    * @param {string} type 値の種類
-   * @param {*} value 現在の値
+   * @param {number|boolean} value 現在の値
    * @param {number} direction 左は -1、右は 1
    * @returns {boolean} 端に達しているか
    */
@@ -264,7 +267,7 @@
   }
 
   /**
-   * 押した側の端から反対の端へ移ったときの値を求める
+   * ループで反対の端に移ったときの値を返す
    *
    * @param {string} type 値の種類
    * @param {number} direction 左は -1、右は 1
@@ -307,8 +310,7 @@
   }
 
   /**
-   * 項目名の幅と値の位置を調整し、値の左右に矢印を描く
-   * 対象外の項目や項目名の幅を確保できない行は元の描画に任せる
+   * 対象項目の値の左右に矢印を描く
    *
    * @param {number} index 描画する行のインデックス
    * @returns {void}
@@ -331,7 +333,7 @@
     this.drawText(this.commandName(index), rect.x, rect.y, valueAreaLeft - rect.x, 'left');
     this.drawText(this.statusText(index), valueTextLeft, rect.y, this.statusWidth(), 'center');
 
-    // ON/OFF の項目は左右どちらの矢印でも切り替わるため、音量の項目だけ半透明にする
+    // ON/OFF は左右どちらでも切り替わるため、端で止まる音量の矢印だけをさらに薄くする
     const dimsAtEdge = type === 'volume' && stopsVolumeAtEdge;
     const dimsLeftArrow = dimsAtEdge && isAtEdge(type, value, -1);
     const dimsRightArrow = dimsAtEdge && isAtEdge(type, value, 1);
@@ -345,12 +347,11 @@
   };
 
   /**
-   * 入力位置の行、操作する側、項目のシンボルを判定する
-   * direction は項目名なら 0、値の欄の左側なら -1、右側なら 1
+   * 入力位置にある行と、その行のどこを押したかを調べる
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
-   * @returns {?{index: number, direction: number, symbol: string, type: string, value: number|boolean}} 行、向き、シンボル、種類、値。矢印のある行以外では null
+   * @returns {?{index: number, direction: number, symbol: string, type: string, value: number|boolean}} 矢印の対象外なら null
    */
   function touchedOptionSide(optionsWindow, touchPos = new Point(TouchInput.x, TouchInput.y)) {
     const localPos = optionsWindow.worldTransform.applyInverse(touchPos);
@@ -369,14 +370,14 @@
 
     const contentsX = optionsWindow.origin.x + localPos.x - optionsWindow.padding;
     const { symbol, type, value, valueAreaLeft, valueAreaCenterX } = row;
+    // direction の 0 は項目名、-1 は値の欄の左側、1 は右側
     const direction = contentsX < valueAreaLeft ? 0 : (contentsX < valueAreaCenterX ? -1 : 1);
 
     return { index, direction, symbol, type, value };
   }
 
   /**
-   * 矢印のある行では、標準のタップ操作で同じ項目名を押して離したときだけ決定を許す
-   * 決定を抑えたクリックにキャンセルが重なっていれば、標準のキャンセル処理を呼ぶ
+   * 矢印のある行で項目名へのタップを決定として扱う
    *
    * @returns {void}
    */
@@ -389,6 +390,7 @@
       const confirmsPressedName = releasedAfterTouchStart && press?.kind === 'name' && end?.direction === 0 &&
         press.index === end.index && press.symbol === end.symbol && this.index() === end.index;
       if (confirmsPressedName === false) {
+        // 標準処理はクリックを優先するため、決定を抑えた場合はここでキャンセルを処理する
         if (TouchInput.isCancelled()) {
           this.onTouchCancel();
         }
@@ -414,8 +416,7 @@
    */
 
   /**
-   * 押し始めた項目が同じ行で選択中のときだけ、押した側へ値を 1 段階変える
-   * 押した側の端では、ループできる場合に反対の端へ移す
+   * 選択中の項目の値を、押した側に 1 段階変える
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {ValuePress} press 値の欄の押下状態
@@ -425,7 +426,8 @@
   function changeByValueSide(optionsWindow, press, canWrap) {
     const { index, direction, symbol, type, latestValue } = press;
 
-    // cursorLeft と cursorRight は選択中の行の値を変えるため、行番号とシンボルの両方を照合する
+    // 増減幅の拡張を引き継ぐため、通常の増減には cursorLeft と cursorRight を使う。
+    // どちらも選択中の項目を変更するため、押した行の番号とシンボルを照合する。
     const isPressedOptionSelected = optionsWindow.index() === index && optionsWindow.currentSymbol() === symbol;
     if (isPressedOptionSelected === false || optionsWindow.isCommandEnabled(index) === false) {
       return;
@@ -440,7 +442,6 @@
       // 反対の端へ移った後は、同じ長押しで続けて増減しない
       press.canRepeat = false;
     } else if (direction < 0) {
-      // 増減の幅などを変える他のプラグインの拡張を引き継ぐため、標準の左右キーの処理を使う
       optionsWindow.cursorLeft();
     } else {
       optionsWindow.cursorRight();
@@ -451,7 +452,7 @@
   }
 
   /**
-   * 項目名の押下を記録するか、値の欄を押した行を選択して値を変える
+   * 押下を記録し、値の欄を押した場合は対象行を選択して値を変える
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {{index: number, direction: number, symbol: string, type: string, value: number|boolean}} hit 押し始めた位置の項目
@@ -484,16 +485,14 @@
     const canWrap = true;
     changeByValueSide(optionsWindow, press, canWrap);
 
-    // 標準のタッチ選択と同じく、行が変わったらカーソル音を鳴らす
-    // 値が変わったときは changeValue が鳴らすため、二重に鳴らさない
+    // 値が変わると changeValue が音を鳴らすため、行だけが変わった場合にここで鳴らす
     if (isRowChanged && press.canRestoreValue === false) {
       optionsWindow.playCursorSound();
     }
   }
 
   /**
-   * 指やポインターが押し始めた行の同じ側にある間、値を繰り返し変える
-   * 一度外れたら、押し直すまで繰り返さない
+   * 押し始めた行の同じ側にとどまる間、長押しで値を繰り返し変える
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {ValuePress} press 値の欄の押下状態
@@ -516,7 +515,8 @@
       return hit !== null && hit.index === press.index && hit.direction === press.direction && hit.symbol === press.symbol;
     };
 
-    // 最後の位置も照合し、ポインターが動かずスクロールで行がずれた場合も止める
+    // 同じフレーム内に範囲外へ出て戻る場合もあるため、移動の途中の座標をすべて照合する。
+    // ポインターが動かなくてもスクロールで行がずれる場合があるため、最後の位置も確認する。
     if (optionsWindow.index() !== press.index || touchMoves.every(isOnPressedSide) === false ||
         isOnPressedSide(touchPosition) === false) {
       // 押下状態は解放まで残し、標準処理によるタッチ選択を抑える
@@ -534,7 +534,7 @@
   }
 
   /**
-   * 押下を破棄し、解放前のキャンセルで矢印による変更が残っていれば元に戻す
+   * キャンセル時に押下を終了し、確定前の変更を戻す
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @returns {void}
@@ -543,6 +543,7 @@
     const press = optionPressByWindow.get(optionsWindow);
     optionPressByWindow.delete(optionsWindow);
 
+    // 他の入力による変更を保つため、矢印で最後に設定した値を照合する
     if (cancelBeforeRelease && press?.kind === 'value' && press.canRestoreValue &&
         optionsWindow.getConfigValue(press.symbol) === press.latestValue) {
       const { symbol, valueBeforePress } = press;
@@ -557,14 +558,13 @@
   }
 
   /**
-   * 値の欄の操作や無視する項目名の押下から解放までは標準の選択や決定を抑える
-   * 矢印のある行の押下にキャンセルが重なったら、標準のキャンセル処理を優先する
+   * 矢印のある行のタッチ操作とキャンセルを処理する
    *
    * @returns {void}
    */
   const _Window_Options_processTouch = Window_Options.prototype.processTouch;
   Window_Options.prototype.processTouch = function() {
-    // 他のウィンドウに操作が移ったら、値を戻さずに押下状態だけを破棄する
+    // ウィンドウが入力を受け付けなくなった場合は、変更済みの値を保って押下状態を破棄する
     if (this.isOpenAndActive() === false) {
       optionPressByWindow.delete(this);
 
@@ -605,7 +605,7 @@
       return;
     }
 
-    // 解放したフレームも標準処理を呼ばず、クリックによる決定やホバーによる選択と重ならないようにする
+    // 値の欄や反応しない設定の項目名では、解放時も標準の選択と決定を抑える
     if (TouchInput.isPressed() === false) {
       optionPressByWindow.delete(this);
 
@@ -618,28 +618,28 @@
   };
 
   /**
-   * 同じウィンドウレイヤーにあるオプションウィンドウと戻るボタンの重なりを判定する
+   * オプションウィンドウと戻るボタンの重なりを判定する
    *
    * @param {Rectangle} rect オプションウィンドウの矩形
    * @param {Sprite_Button} button 戻るボタン
-   * @param {number} x 調べるウィンドウの X 座標
-   * @param {number} width 調べるウィンドウの幅
+   * @param {number} [x=rect.x] 調べるウィンドウの X 座標
+   * @param {number} [width=rect.width] 調べるウィンドウの幅
    * @returns {boolean} 重なっているか
    */
   function overlapsCancelButton(rect, button, x = rect.x, width = rect.width) {
+    // 同じウィンドウレイヤーにあるため、親を基準にした座標で比較できる
     return x < button.x + button.width && x + width > button.x &&
       rect.y < button.y + button.height && rect.y + rect.height > button.y;
   }
 
   /**
-   * 値の欄を押し始めたときはタッチスクロールを抑える
-   * 標準の更新順では processTouch がタッチスクロール処理より先に実行されるため、
-   * そこで記録した押下状態を使う
+   * 値の欄を押したときはタッチスクロールを抑える
    *
    * @returns {void}
    */
   const _Window_Options_onTouchScrollStart = Window_Options.prototype.onTouchScrollStart;
   Window_Options.prototype.onTouchScrollStart = function() {
+    // 標準の更新順では processTouch が先に実行されるため、そこで記録した押下状態を使う
     const press = optionPressByWindow.get(this);
     if (press?.kind === 'value') {
       // OS の touchcancel などで解放を検出できなかったスクロールを終了する
@@ -657,10 +657,7 @@
   };
 
   /**
-   * 項目名の幅を確保するため、ウィンドウ幅に矢印 2 つ分を足す
-   * UI エリアの幅を上限に中心をそろえて広げ、UI エリアからはみ出す分は内側へ寄せる
-   * 広げると戻るボタンと重なる場合は元の幅を使う
-   * 元の矩形も重なる場合はボタンの上下で広い側に収める
+   * 矢印を描く幅を確保し、戻るボタンを避けてオプションウィンドウを配置する
    *
    * @returns {Rectangle} UI エリアと戻るボタンに合わせた矩形
    */
@@ -675,7 +672,8 @@
       rect.width = Graphics.boxWidth;
     }
 
-    // 同じタップで項目と戻るボタンが反応しないように、標準の矩形でも重なりを調べる
+    // 項目と戻るボタンが重なると、同じタップで両方が反応する。
+    // 標準の矩形が重なる場合は、ボタンの上下で広い側に収める。
     if (cancelButton != null && overlapsCancelButton(rect, cancelButton)) {
       const aboveBottom = Math.max(0, cancelButton.y);
       const belowTop = Math.min(cancelButton.y + cancelButton.height, Graphics.boxHeight);
@@ -690,11 +688,11 @@
     }
 
     const width = Math.min(rect.width + arrowAreaWidth * 2, Graphics.boxWidth);
-    // すでに UI エリア全体の幅を使っていれば広げない
     if (width <= rect.width) {
       return rect;
     }
 
+    // 元の中心にそろえて広げ、UI エリアからはみ出す分は内側へ寄せる
     const x = (rect.x - (width - rect.width) / 2).clamp(0, Graphics.boxWidth - width);
     if (cancelButton != null && overlapsCancelButton(rect, cancelButton, x, width)) {
       return rect;
