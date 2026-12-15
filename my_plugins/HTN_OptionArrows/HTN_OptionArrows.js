@@ -121,7 +121,7 @@
   // 押下状態を既存クラスのプロパティから分離し、ウィンドウと同じ寿命で管理する
   const optionPressByWindow = new WeakMap();
   let touchStartPosition;
-  let releasedAfterTouchStart = false;
+  let touchReleasePosition;
   let pendingCancelBeforeRelease = false;
   let cancelBeforeRelease = false;
   let touchPosition;
@@ -142,15 +142,15 @@
 
     // 同じフレームに解放が届くと TouchInput の座標が更新されるため、押下位置を別に保持する
     touchStartPosition = new Point(x, y);
-    // 同じフレームに前の解放が残る場合もあるため、押下ごとに解放状態を初期化する
-    releasedAfterTouchStart = false;
+    // 同じフレームに前の解放が残る場合もあるため、押下ごとに解放位置を初期化する
+    touchReleasePosition = undefined;
     pendingCancelBeforeRelease = false;
     touchPosition = touchStartPosition;
     pendingTouchMoves = [];
   };
 
   /**
-   * 最後の押下に対する解放を記録する
+   * 解放時の座標を記録する
    *
    * @param {number} x キャンバス上の X 座標
    * @param {number} y キャンバス上の Y 座標
@@ -161,7 +161,8 @@
 
     _TouchInput_onRelease.call(this, x, y);
 
-    releasedAfterTouchStart = true;
+    // 同じフレームに解放後のホバーが届くと TouchInput の座標が変わるため、解放位置を別に保持する
+    touchReleasePosition = new Point(x, y);
   };
 
   /**
@@ -177,7 +178,7 @@
     _TouchInput_onCancel.call(this, x, y);
 
     // 1 フレームに複数のキャンセルが届く場合があるため、解放前のキャンセルの記録を保持する
-    pendingCancelBeforeRelease = pendingCancelBeforeRelease || releasedAfterTouchStart === false;
+    pendingCancelBeforeRelease = pendingCancelBeforeRelease || touchReleasePosition === undefined;
   };
 
   /**
@@ -377,6 +378,50 @@
   }
 
   /**
+   * 項目名のクリックを処理するフレームの解放位置を返す
+   *
+   * @param {Window_Options} optionsWindow オプションウィンドウ
+   * @returns {Point|undefined} 項目名のクリックがある場合の解放位置
+   */
+  function nameClickPosition(optionsWindow) {
+    const press = optionPressByWindow.get(optionsWindow);
+
+    return press?.kind === 'name' && TouchInput.isClicked() ? touchReleasePosition : undefined;
+  }
+
+  /**
+   * 項目名のクリックを処理している間はホバーによる選択を遅らせる
+   *
+   * @returns {boolean} ホバーによる選択が有効か
+   */
+  const _Window_Options_isHoverEnabled = Window_Options.prototype.isHoverEnabled;
+  Window_Options.prototype.isHoverEnabled = function() {
+    // 標準処理は決定より先にホバーで選択を変えるため、クリックの処理が終わってからホバーを扱う
+    if (nameClickPosition(this) !== undefined) {
+      return false;
+    }
+
+    return _Window_Options_isHoverEnabled.call(this);
+  };
+
+  /**
+   * 項目名のクリックでは解放位置から行番号を求める
+   *
+   * @returns {number} 入力位置の行番号（範囲外なら -1）
+   */
+  const _Window_Options_hitIndex = Window_Options.prototype.hitIndex;
+  Window_Options.prototype.hitIndex = function() {
+    const position = nameClickPosition(this);
+    if (position === undefined) {
+      return _Window_Options_hitIndex.call(this);
+    }
+
+    const localPos = this.worldTransform.applyInverse(position);
+
+    return this.hitTest(localPos.x, localPos.y);
+  };
+
+  /**
    * 矢印のある行で項目名へのタップを決定として扱う
    *
    * @returns {void}
@@ -384,10 +429,11 @@
   const _Window_Options_onTouchOk = Window_Options.prototype.onTouchOk;
   Window_Options.prototype.onTouchOk = function() {
     const press = optionPressByWindow.get(this);
-    const end = touchedOptionSide(this);
+    const release = nameClickPosition(this);
+    const end = touchedOptionSide(this, release);
     if (press?.kind === 'name' || end !== null) {
       // 標準の決定処理は現在選択中の項目を変更するため、押した項目と選択中の項目を照合する
-      const confirmsPressedName = releasedAfterTouchStart && press?.kind === 'name' && end?.direction === 0 &&
+      const confirmsPressedName = release !== undefined && end?.direction === 0 &&
         press.index === end.index && press.symbol === end.symbol && this.index() === end.index;
       if (confirmsPressedName === false) {
         // 標準処理はクリックを優先するため、決定を抑えた場合はここでキャンセルを処理する
@@ -595,11 +641,15 @@
 
     const press = optionPressByWindow.get(this);
     if (press === undefined || press.kind === 'name') {
+      const clickPosition = nameClickPosition(this);
 
       _Window_Options_processTouch.call(this);
 
       if (press !== undefined && TouchInput.isPressed() === false) {
         optionPressByWindow.delete(this);
+        if (clickPosition !== undefined && TouchInput.isHovered() && this.isOpenAndActive() && this.isHoverEnabled()) {
+          this.onTouchSelect(false);
+        }
       }
 
       return;
