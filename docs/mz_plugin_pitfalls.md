@@ -23,6 +23,12 @@
 | [`displayRegeneration` はダメージ音を鳴らさない](#displayRegeneration-はダメージ音を鳴らさない) | リジェネ, ダメージ音, SE, performDamage |
 | [`gainTp` だけフックしても TP 変化を完全には捕捉できない](#gainTp-だけフックしても-TP-変化を完全には捕捉できない) | TP, setTp, gainTp, フック, 他プラグイン対応 |
 | [ダメージ音のカスタマイズは SoundManager フックでおこなう](#ダメージ音のカスタマイズは-SoundManager-フックでおこなう) | ダメージ音, SE, SoundManager, performDamage |
+| [押下中の `TouchInput` 座標は移動量が 10 px を超えるまで追従しない](#押下中の-touchinput-座標は移動量が-10-px-を超えるまで追従しない) | TouchInput, moveThreshold, 座標, 当たり判定 |
+| [`TouchInput.isRepeated()` は押し続けていれば最初のフレームも真になる](#touchinputisrepeated-は押し続けていれば最初のフレームも真になる) | TouchInput, isTriggered, isRepeated, 長押し |
+| [2 本指タップのキャンセルは押下より後のフレームにも届く](#2-本指タップのキャンセルは押下より後のフレームにも届く) | TouchInput, isTriggered, isCancelled, マルチタッチ, 設定値の復元 |
+| [`Window_Options` の左右キーと決定は音量以外の項目に真偽値を書き込む](#window_options-の左右キーと決定は音量以外の項目に真偽値を書き込む) | Window_Options, ConfigManager, 設定値, 音量 |
+| [戻るボタンとウィンドウのクリックは反映されるタイミングがずれる](#戻るボタンとウィンドウのクリックは反映されるタイミングがずれる) | Sprite_Button, Input, TouchInput, virtualClick, isClicked, タッチ UI |
+| [複数フレームにまたがる操作ではコマンドのシンボルを保持する](#複数フレームにまたがる操作ではコマンドのシンボルを保持する) | Window_Command, refresh, commandSymbol, findSymbol, 行番号 |
 
 ---
 
@@ -423,3 +429,83 @@ Game_Actor.prototype.performDamage = function() {
   }
 };
 ```
+
+---
+
+## 押下中の `TouchInput` 座標は移動量が 10 px を超えるまで追従しない
+
+`TouchInput._onMove` は、押下位置からの移動量が X・Y のどちらか一方で `moveThreshold`（標準は 10 px）を超えると、移動中と判定して `_x` / `_y` を更新する。  
+一度移動中になると、その押下の間は押下位置の近くに戻っても移動のたびに座標が更新される。
+
+`_onRelease` は解放位置を `_x` / `_y` に書き込む。押下と解放が同じフレームに入り、解放が最後の座標更新なら、`isTriggered()` が真でも、そのフレームで読む `TouchInput.x` / `TouchInput.y` は解放位置になる。
+
+小さなボタンの当たり判定などで押下位置やしきい値以内の移動が必要なら、`_onTrigger` と `_onMove` をエイリアスし、引数のキャンバス座標をプラグイン側で記録する。
+
+長押しで、値の欄の左半分・右半分のうち押し始めた側や元の行から一度でも外れたら繰り返しを止める場合は、最後の位置だけでは同じフレーム内の往復を検出できない。  
+`TouchInput.update()` を境に、`_onMove` が受け取った座標をまとめてそのフレームのウィンドウ処理に渡す。最後の位置は残しておくと、指やマウスカーソルが動かずスクロールで行がずれた場合も検出できる。
+
+---
+
+## `TouchInput.isRepeated()` は押し続けていれば最初のフレームも真になる
+
+`TouchInput.isRepeated()` は、押した最初のフレーム（`isTriggered()` が真のフレーム）では、押下が続いている場合だけ真になる。長押し中は、押下時間が `keyRepeatWait` 以上で `keyRepeatInterval` の倍数になったフレームでも真になる。  
+押下と長押しを独立した `if` 文で処理すると、最初のフレームに両方が実行される。
+
+最初の 1 回と長押しで別の処理をおこなう場合は、`else if` を使って長押し側から押下フレームを除く。
+
+```javascript
+if (TouchInput.isTriggered()) {
+  // 押下直後の処理
+} else if (TouchInput.isRepeated()) {
+  // 長押し中のリピート処理
+}
+```
+
+---
+
+## 2 本指タップのキャンセルは押下より後のフレームにも届く
+
+スマートフォンの 2 本指タップはキャンセル入力になる。`TouchInput._onTouchStart` は、キャンバス内で始まったタッチを処理するとき、`event.touches.length` が 1 なら `_onTrigger`、2 以上なら `_onCancel` を呼ぶ。  
+1 本目と 2 本目が別々のイベントとして同じ `TouchInput.update()` までに届くと、押下とキャンセルの両方のフラグがそのフレームで真になる。
+
+標準の `Window_Selectable.processTouch()` は、`isClicked()` と `isCancelled()` が同じフレームで真になると、クリックを優先して `onTouchOk()` を呼ぶ。`onTouchOk()` で決定が成立しない場合も、キャンセル処理には進まない。独自の `onTouchOk()` がクリックを抑える場合は、同じフレームのキャンセルを確認して `onTouchCancel()` に渡せる。  
+独自の押下操作でキャンセルを優先する場合は、解放や決定より先にキャンセルを判定する。押下とキャンセルが同じフレームなら、記録した押下位置で独自操作の対象かを判定し、初回の操作を省いて `onTouchCancel()` を呼ぶ。  
+2 本目が後のフレームに届くと、最初のフレームでは `isCancelled()` が偽なので、独自の押下処理が先に実行される。その処理で設定値を変えていると、後からキャンセルで画面が閉じたときに変更だけが残ることがある。
+
+押した瞬間に値を変える場合は、元の値と、独自操作が実際に設定した最後の値を記録する。押下中にキャンセルが届いたら、独自操作で設定した値が残っている場合だけ元に戻してから `onTouchCancel()` を呼ぶ。  
+標準のオプション画面では、画面を閉じるときに `Scene_Options.terminate()` が `ConfigManager.save()` を呼ぶ。標準のキャンセル処理に渡す前に設定値を戻しておけば、保存データには戻した値が入る。
+
+---
+
+## `Window_Options` の左右キーと決定は音量以外の項目に真偽値を書き込む
+
+標準の `Window_Options` は、項目のシンボルに `Volume` が含まれるかを `isVolumeSymbol` で判定する。  
+音量以外と判定した項目では、`cursorRight` が `true`、`cursorLeft` が `false`、`processOk` が現在値を `!` で反転した真偽値を `ConfigManager` に書き込む。別のプラグインが追加した数値項目やサブメニューの項目にも、これらの標準処理を呼ぶと真偽値を書き込みうる。
+
+音量の `processOk` は 1 段階上げた値が 100 を超えると 0 に戻す。左右キーでは値を 0〜100 に収めるため、右キーを 100% で押しても 100% のままになる。
+
+独自の操作を追加する場合は、シンボルと設定値の型（数値・真偽値）を確認して対象項目を決める。扱いが分からない項目は、その項目を追加したプラグインの処理に任せる。
+
+---
+
+## 戻るボタンとウィンドウのクリックは反映されるタイミングがずれる
+
+戻るボタンのキャンセルは解放した次のフレームに、ウィンドウのクリックは解放したフレームに反映される。
+
+標準の戻るボタンは、ボタン上での解放を検出したときに `Sprite_Button.onClick` から `Input.virtualClick("cancel")` を呼ぶ。  
+シーンがボタンを更新する前に、そのフレームの通常の入力更新は済んでいる。予約された `cancel` は次の `Input.update()` で反映される。  
+ウィンドウが参照する `TouchInput.isClicked()` は、移動と判定されずに解放したフレームで真になる。
+
+戻るボタンとウィンドウの項目が重なっていると、見た目ではボタンが手前にあっても、同じタップで両方が反応しうる。たとえば、選択中のオプション項目と重なっている場合、その項目への決定で設定値が変わったあとに、戻る操作が反映されることがある。  
+ウィンドウの位置や大きさを変える場合は、戻るボタンと重ならないように配置する。
+
+---
+
+## 複数フレームにまたがる操作ではコマンドのシンボルを保持する
+
+`Window_Command.refresh()` は `clearCommandList()` でコマンド一覧を空にし、`makeCommandList()` で作り直す。  
+押下から解放までの間などに他のプラグインが `refresh()` を呼び、項目の並びや数が変わると、押下時に記録した行番号が別の項目を指したり、範囲外になったりする。  
+`commandSymbol(index)` は `this._list[index].symbol` を直接読むため、範囲外の行番号を渡すと `TypeError` になる。
+
+操作の開始時に対象のシンボルを記録し、値の読み書きはそのシンボルでおこなう。たとえば `Window_Options` の `getConfigValue(symbol)` と `setConfigValue(symbol, value)` は、シンボルを `ConfigManager` のキーとして使う。  
+再描画などで行番号が必要になったら `findSymbol(symbol)` で現在の一覧から引き直す。`findSymbol()` は最初に一致する行番号を返す。見つからなければ `-1` を返すので、その場合は再描画などを省く。
