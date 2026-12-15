@@ -265,7 +265,7 @@
   }
 
   /**
-   * ループする設定で、端から反対の端へ移ったときの値を求める
+   * 押した側の端から反対の端へ移ったときの値を求める
    *
    * @param {string} type 値の種類
    * @param {number} direction 左は -1、右は 1
@@ -347,7 +347,7 @@
 
   /**
    * 入力位置の行、操作する側、項目のシンボルを判定する
-   * 項目名は 0、値の欄の中央より左は -1、中央から行の右端までは 1 を返す
+   * direction は項目名なら 0、値の欄の左側なら -1、右側なら 1
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {Point} touchPos キャンバス上の入力位置
@@ -383,13 +383,13 @@
    */
   const _Window_Options_onTouchOk = Window_Options.prototype.onTouchOk;
   Window_Options.prototype.onTouchOk = function() {
+    const press = optionPressByWindow.get(this);
     const end = touchedOptionSide(this);
-    if (end !== null) {
-      const start = releasedAfterTouchStart && touchStartPosition !== undefined
-        ? touchedOptionSide(this, touchStartPosition)
-        : null;
-      if (ignoresNameTap || end.direction !== 0 || start === null || start.direction !== 0 ||
-          start.index !== end.index || start.symbol !== end.symbol) {
+    if (press?.kind === 'name' || end !== null) {
+      // 標準の決定処理は現在選択中の項目を変更するため、押した項目と選択中の項目を照合する
+      const confirmsPressedName = releasedAfterTouchStart && press?.kind === 'name' && end?.direction === 0 &&
+        press.index === end.index && press.symbol === end.symbol && this.index() === end.index;
+      if (confirmsPressedName === false) {
         if (TouchInput.isCancelled()) {
           this.onTouchCancel();
         }
@@ -452,7 +452,7 @@
   }
 
   /**
-   * 押下を無視する項目名を記録するか、値の欄を押した行を選択して値を変える
+   * 項目名の押下を記録するか、値の欄を押した行を選択して値を変える
    *
    * @param {Window_Options} optionsWindow オプションウィンドウ
    * @param {{index: number, direction: number, symbol: string, type: string, value: number|boolean}} hit 押し始めた位置の項目
@@ -461,7 +461,8 @@
   function beginOptionPress(optionsWindow, hit) {
     const { index, direction, symbol, type, value } = hit;
     if (direction === 0) {
-      optionPressByWindow.set(optionsWindow, { kind: 'ignoredName' });
+      const kind = ignoresNameTap ? 'ignoredName' : 'name';
+      optionPressByWindow.set(optionsWindow, { kind, index, symbol });
 
       return;
     }
@@ -558,7 +559,7 @@
 
   /**
    * 値の欄の操作や無視する項目名の押下から解放までは標準の選択や決定を抑える
-   * これらの押下にキャンセルが重なったら、クリックより優先して標準のキャンセル処理を呼ぶ
+   * 矢印のある行の押下にキャンセルが重なったら、標準のキャンセル処理を優先する
    *
    * @returns {void}
    */
@@ -575,7 +576,6 @@
 
     const triggered = TouchInput.isTriggered();
     const hit = triggered ? touchedOptionSide(this, touchStartPosition) : null;
-    const startsManagedPress = hit !== null && (hit.direction !== 0 || ignoresNameTap);
 
     // 前の押下の解放と次の押下・キャンセルが同じフレームに重なっても、前の操作の値は戻さない
     if (triggered) {
@@ -583,21 +583,25 @@
     }
 
     // 押下とキャンセルが同じフレームなら、キャンセルを先に扱い初回の増減を省く
-    if (TouchInput.isCancelled() && (optionPressByWindow.has(this) || startsManagedPress)) {
+    if (TouchInput.isCancelled() && (optionPressByWindow.has(this) || hit !== null)) {
       cancelOptionPress(this);
       this.onTouchCancel();
 
       return;
     }
 
-    if (startsManagedPress) {
+    if (hit !== null) {
       beginOptionPress(this, hit);
     }
 
     const press = optionPressByWindow.get(this);
-    if (press === undefined) {
+    if (press === undefined || press.kind === 'name') {
 
       _Window_Options_processTouch.call(this);
+
+      if (press !== undefined && TouchInput.isPressed() === false) {
+        optionPressByWindow.delete(this);
+      }
 
       return;
     }
@@ -657,7 +661,7 @@
    * 項目名の幅を確保するため、ウィンドウ幅に矢印 2 つ分を足す
    * UI エリアの幅を上限に中心をそろえて広げ、UI エリアからはみ出す分は内側へ寄せる
    * 広げると戻るボタンと重なる場合は元の幅を使う
-   * 元の矩形も重なる場合はボタンの下に移し、UI エリアに収まる高さにする
+   * 元の矩形も重なる場合はボタンの上下で広い側に収める
    *
    * @returns {Rectangle} UI エリアと戻るボタンに合わせた矩形
    */
@@ -674,8 +678,14 @@
 
     // 同じタップで項目と戻るボタンが反応しないように、標準の矩形でも重なりを調べる
     if (cancelButton != null && overlapsCancelButton(rect, cancelButton)) {
-      rect.y = cancelButton.y + cancelButton.height;
-      rect.height = Math.min(rect.height, Math.max(0, Graphics.boxHeight - rect.y));
+      const aboveBottom = Math.max(0, cancelButton.y);
+      const belowTop = Math.min(cancelButton.y + cancelButton.height, Graphics.boxHeight);
+      const fitsBetterAbove = aboveBottom > Graphics.boxHeight - belowTop;
+      const areaTop = fitsBetterAbove ? 0 : belowTop;
+      const areaBottom = fitsBetterAbove ? aboveBottom : Graphics.boxHeight;
+
+      rect.height = Math.min(rect.height, areaBottom - areaTop);
+      rect.y = rect.y.clamp(areaTop, areaBottom - rect.height);
 
       return rect;
     }
