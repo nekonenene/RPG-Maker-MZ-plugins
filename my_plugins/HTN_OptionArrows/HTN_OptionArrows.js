@@ -49,8 +49,7 @@
  *   Choose whether pressing the right arrow at 100% wraps volume to 0%
  *   and pressing the left arrow at 0% wraps it to 100%.
  *
- *   This setting applies to numeric options such as volume. For ON/OFF
- *   options, pressing either arrow toggles the value.
+ *   This setting applies only to volume options.
  *
  *   With Respond enabled, tapping the name of a selected option uses
  *   RPG Maker MZ's standard OK action. Volume still wraps to 0% if the next
@@ -99,8 +98,8 @@
  *   値が 100% のときに右を押したら 0% に、
  *   逆に 0% のときに左を押したら 100% になるかという設定です。
  *
- *   この設定は音量のような数値の項目に適用されます。
- *   ON/OFF の項目は、左右どちらの矢印を押しても値が切り替わります。
+ *   この設定は、数値で指定をおこなう音量項目に適用されます。
+ *   ON/OFF の項目には効きません。
  *
  *   「項目名のタップに反応するか」を「反応する」に設定している場合は、
  *   ツクール標準の決定動作に合わせるため、これを「ループしない」の設定にしていても
